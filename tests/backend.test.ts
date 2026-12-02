@@ -63,9 +63,9 @@ describe('Freighter signed challenge creates a secure session', () => {
     const originalNodeEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const query = vi.spyOn(pool, 'query').mockRejectedValue(
-      new Error('database password=do-not-log signature=private-signature'),
-    );
+    const query = vi
+      .spyOn(pool, 'query')
+      .mockRejectedValue(new Error('database password=do-not-log signature=private-signature'));
 
     try {
       const response = await request(app)
