@@ -84,7 +84,15 @@ describe('transient database failures on public GET routes', () => {
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ error: 'database_unavailable' });
     expect(JSON.stringify(response.body)).not.toContain('do-not-leak-this');
-    expect(log).toHaveBeenCalledWith('Database failure GET /api/transparency (Error)');
+    expect(log).toHaveBeenCalledTimes(1);
+    const logEntry: unknown = JSON.parse(String(log.mock.calls[0][0]));
+    expect(logEntry).toMatchObject({
+      method: 'GET',
+      route: '/api/transparency',
+      status: 503,
+      requestId: expect.any(String),
+      errorCategory: 'internal_error',
+    });
   });
 
   it('retries once and responds with a sanitized 503 on admin shutdown (57P01)', async () => {
