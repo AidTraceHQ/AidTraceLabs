@@ -124,9 +124,7 @@ describe('API request deadline', () => {
     vi.stubGlobal('window', { location: { origin: 'http://localhost:5173' } });
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 })),
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 })),
     );
 
     await expect(api.get<{ ok: boolean }>('/api/ping', { timeoutMs: 1000 })).resolves.toEqual({

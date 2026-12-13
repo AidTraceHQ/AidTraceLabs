@@ -108,7 +108,10 @@ async function request<T>(
     }
     if (!response.ok) {
       const message =
-        data !== null && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        data !== null &&
+        typeof data === 'object' &&
+        'error' in data &&
+        typeof data.error === 'string'
           ? data.error
           : 'request was rejected.';
       throw new ApiError(method, path, response.status, message);
