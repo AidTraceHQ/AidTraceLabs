@@ -1,6 +1,11 @@
 # Deployment
 
-AidTrace has not been deployed or production-qualified. These notes describe the checked-in application and its expected configuration, not a hosted service.
+A hosted demo of AidTrace is live at https://aidtrace-demo.vercel.app (the `aidtrace-demo`
+Vercel project, backed by the dedicated Neon `demo` branch). The demo exists for evaluation
+only: it is not a production deployment, and AidTrace is not production-qualified. See
+[Demo deployment on Vercel](demo-deployment.md) for how the demo is hosted and what its limits
+are. The rest of these notes describe the checked-in application and its expected configuration
+for a deployment you operate yourself.
 
 ## Hosting options
 
