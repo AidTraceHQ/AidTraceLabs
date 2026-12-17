@@ -20,3 +20,13 @@ Run `npm run dev` and check both dialogs: "Add record" (New disbursement, signed
 - [ ] Focus outlines stay visible on dialog controls.
 - [ ] After closing, `inert` is removed: the header, filters, and table can be clicked and tabbed to again.
 - [ ] Other flows (sign-in, filters, ledger Previous and Next, admin Load more, toasts, and admin tabs) behave as before.
+
+## Live region announcements (activity stream and verification)
+
+Run `npm run dev` with a screen reader on (VoiceOver, NVDA, or JAWS). Sign in with a wallet and open "My Stellar activity".
+
+- [ ] The stream status ("Live stream", "Polling fallback", "Connecting", "Offline") is announced politely when it changes, for example Connecting then Live stream after the page loads, without any key press.
+- [ ] Going offline in the browser dev tools, then back online, announces the new stream status each time. Nothing is announced when the status stays the same, such as when the activity list refreshes or you switch filters.
+- [ ] In the record details dialog, activate "Verify". The screen reader announces "Verification: Checking…" and then "Verification: <result>" (for example "Verified on-chain"), without moving focus.
+- [ ] The completion toast does not cause a duplicate or conflicting announcement that drowns out the result.
+- [ ] Typing in other fields or re-rendering the page repeats no announcement.
