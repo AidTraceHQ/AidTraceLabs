@@ -76,6 +76,8 @@ type AidRecord = {
   verification?: {
     status: Verification;
     checkedAt: string;
+    network?: 'testnet' | 'mainnet';
+    reference?: string;
     differences: string[];
     ledger?: number;
     createdAt?: string;
