@@ -23,7 +23,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['server/records.ts'],
+    files: ['server/records.ts', 'server/auditor-assignments.ts'],
     rules: { 'no-control-regex': 'off' },
   },
   prettier,
