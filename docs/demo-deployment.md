@@ -7,6 +7,9 @@ and the API is backed by the dedicated Neon `demo` branch.
 Nothing in this file contains a secret or a connection string. Set real values only in the Vercel
 dashboard (and never commit them).
 
+This demo is for evaluation only and is not a production deployment. For the general deployment
+notes and configuration reference, see [Deployment](deployment.md).
+
 ## What is deployed
 
 | Piece             | Source                                        | Served as                                    |
