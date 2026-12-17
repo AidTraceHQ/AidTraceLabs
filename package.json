@@ -3,10 +3,10 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
-   "engines": {
-     "node": "20.x || 22.x"
-     },
-    "scripts": {
+  "engines": {
+    "node": "20.x || 22.x"
+  },
+  "scripts": {
     "dev": "concurrently -k -n api,web \"npm:dev:server\" \"npm:dev:web\"",
     "dev:web": "vite",
     "dev:server": "tsx watch server/index.ts",
