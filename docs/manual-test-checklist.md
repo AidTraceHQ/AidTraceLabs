@@ -1,5 +1,6 @@
 # Manual Test Checklist
 
+- [ ] The favicon loads at `/favicon.svg` with no 404, and the page has `color-scheme` set to `"light dark"`.
 - [ ] With `npm run dev`, temporarily throw `new Error('boom')` during `App` render. Check that the page title stays intact and a styled fallback appears without error details or a stack trace. Remove the throw and activate “Reload page” to confirm the app renders normally.
 
 ## Dialog focus (Add record and record details)
