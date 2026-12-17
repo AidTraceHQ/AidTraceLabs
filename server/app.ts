@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { authRouter } from './auth.js';
 import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
+import { organizationMembersRouter } from './organization-members.js';
 import { recordsRouter } from './records.js';
 import { databaseUnavailableResponse } from './database-errors.js';
 
@@ -17,6 +18,7 @@ app.use('/api/auth', authIpRateLimit);
 app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
+app.use(organizationMembersRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
   response.set('Cache-Control', 'no-store').json({ ok: true, service: 'aidtrace-wallet-api' });
