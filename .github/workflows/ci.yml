@@ -53,6 +53,14 @@ jobs:
         with:
           node-version: 20
           cache: npm
+- name: Verify supported Node version
+        run: |
+          major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
+          if [ "$major" != "20" ] && [ "$major" != "22" ]; then
+            echo "::error::Unsupported Node version $(node --version). AidTrace supports Node 20.x or 22.x (see engines in package.json and .nvmrc)."
+            exit 1
+          fi
+          echo "Node $(node --version) is supported."
       - run: npm ci
       - run: npm run check:migrations
       - name: Configure restricted runtime database role
