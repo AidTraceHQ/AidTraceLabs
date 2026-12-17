@@ -4,6 +4,7 @@ import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import { pool, withTransaction } from './db.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
+import { consumePersistentLimit } from './rate-limits.js';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
@@ -165,20 +166,7 @@ function clearSessionCookie(response: Response) {
 }
 
 async function rateLimit(key: string, max: number, windowMs: number): Promise<boolean> {
-  const now = Date.now();
-  const windowStart = new Date(Math.floor(now / windowMs) * windowMs);
-  const expiresAt = new Date(windowStart.getTime() + windowMs);
-  const keyHash = digest(key);
-  const result = await pool.query(
-    `INSERT INTO rate_limits (key_hash, window_start, request_count, expires_at)
-     VALUES ($1, $2, 1, $3)
-     ON CONFLICT (key_hash, window_start)
-     DO UPDATE SET request_count = rate_limits.request_count + 1
-     WHERE rate_limits.request_count < $4
-     RETURNING request_count`,
-    [keyHash, windowStart, expiresAt, max],
-  );
-  return result.rowCount === 1;
+  return (await consumePersistentLimit(key, max, windowMs)).allowed;
 }
 
 async function audit(
