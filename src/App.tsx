@@ -15,6 +15,7 @@ import {
 import { readThemePreference, writeThemePreference, type Theme } from './theme-preference';
 import { localDateString } from './date';
 import { createToastScheduler } from './toast';
+import { streamStatusLabel, verificationAnnouncement } from './live-region';
 import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
@@ -301,6 +302,7 @@ export default function App() {
   const [activityStream, setActivityStream] = useState<
     'connecting' | 'live' | 'polling' | 'offline'
   >('offline');
+  const [verifyAnnouncement, setVerifyAnnouncement] = useState('');
   const activitySelectionRef = useRef('');
   const activityRequestRef = useRef(0);
   const activityPageRequestRef = useRef(false);
@@ -987,6 +989,7 @@ export default function App() {
     }
   }
   async function verifyRecord(record: AidRecord) {
+    setVerifyAnnouncement(verificationAnnouncement(labelStatus('pending')));
     setRecords((prev) => prev.map((r) => (r.id === record.id ? { ...r, status: 'pending' } : r)));
     try {
       const r = await api.post<{ record: AidRecord }>(
@@ -994,8 +997,10 @@ export default function App() {
         { csrfToken: session?.csrfToken },
       );
       await refreshRecordAfterAction(record.id, r.data.record);
+      setVerifyAnnouncement(verificationAnnouncement(labelStatus(r.data.record.status)));
       notify('Verification check completed: ' + labelStatus(r.data.record.status));
     } catch (e) {
+      setVerifyAnnouncement('');
       setError(messageOf(e));
       setRecords((previous) => previous.map((item) => (item.id === record.id ? record : item)));
     }
@@ -1373,6 +1378,9 @@ export default function App() {
             </button>
           </div>
         )}
+        <div className="sr-only" role="status" aria-live="polite">
+          {verifyAnnouncement}
+        </div>
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -1688,15 +1696,9 @@ export default function App() {
                 <h2>My Stellar activity</h2>
                 <p>Your activity is loaded from the selected public Horizon network.</p>
               </div>
-              <div className={`stream-status ${activityStream}`}>
+              <div className={`stream-status ${activityStream}`} role="status" aria-live="polite">
                 <span className="live-dot" />
-                {activityStream === 'live'
-                  ? 'Live stream'
-                  : activityStream === 'polling'
-                    ? 'Polling fallback'
-                    : activityStream === 'connecting'
-                      ? 'Connecting'
-                      : 'Offline'}
+                {streamStatusLabel(activityStream)}
               </div>
             </div>
             <div className="activity-stats">
