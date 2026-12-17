@@ -11,6 +11,8 @@ Thanks for considering a contribution. Keep changes focused, tested, and honest 
 5. Apply migrations with `npm run db:migrate`. Set `ADMIN_WALLET` to a Stellar public address before running `npm run db:seed-admin`.
 6. Start the API and frontend with `npm run dev` and run `npm run smoke` against the local stack to verify the health and transparency routes return `200`.
 
+For a fuller walkthrough of the local services, focused checks, and safe synthetic data, see [AidTrace 2.0 local development](docs/aidtrace-2-development.md).
+
 Do not commit `.env` files, database URLs, private keys, signed messages, cookies, or tokens. Never use a production database for tests. The test bootstrap rejects a test endpoint that matches the configured production host or runtime endpoint.
 
 ## Claiming work
