@@ -1,5 +1,7 @@
 # Manual Test Checklist
 
+- [ ] With `npm run dev`, temporarily throw `new Error('boom')` during `App` render. Check that the page title stays intact and a styled fallback appears without error details or a stack trace. Remove the throw and activate “Reload page” to confirm the app renders normally.
+
 ## Dialog focus (Add record and record details)
 
 Run `npm run dev` and check both dialogs: "Add record" (New disbursement, signed in as an organization or admin) and the record details dialog. Use only the keyboard unless a step says otherwise. Repeat the checks in Safari if you can.
