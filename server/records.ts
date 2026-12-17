@@ -5,6 +5,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { csrfMatches, getSession, rateLimit } from './auth.js';
 import { pool, withTransaction } from './db.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
+import { isMemberOf } from './organization-context.js';
 import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
@@ -820,15 +821,23 @@ async function transparencyHandler(request: Request, response: Response): Promis
        SELECT DISTINCT asset_code FROM aid_records ORDER BY asset_code
      ) AS assets`,
   );
-  const records = result.rows.map((row) => {
-    const record = mapRecord(row);
-    const mayViewPrivateData =
-      current &&
-      (current.session.role === 'admin' ||
-        (current.session.role === 'organization' &&
-          current.session.address === record.organization));
-    return mayViewPrivateData ? record : publicRecord(record, row.recipient_consent);
-  });
+  // Build the public projection for each row. For organization-role sessions we confirm
+  // membership server-side via isMemberOf so that cross-tenant reads are denied even if
+  // the session address happens to match by coincidence.
+  const records = await Promise.all(
+    result.rows.map(async (row) => {
+      const record = mapRecord(row);
+      let mayViewPrivateData = false;
+      if (current) {
+        if (current.session.role === 'admin') {
+          mayViewPrivateData = true;
+        } else if (current.session.role === 'organization') {
+          mayViewPrivateData = await isMemberOf(current.session.address, record.organization, pool);
+        }
+      }
+      return mayViewPrivateData ? record : publicRecord(record, row.recipient_consent);
+    }),
+  );
   const summary = {
     byStatus: summaryResult.rows.map((row) => ({
       status: row.status,
@@ -868,13 +877,24 @@ router.get('/api/records/:id', noStore, publicReadIpRateLimit, (request, respons
       return;
     }
     const current = await getSession(request);
-    const mayViewPrivateData =
-      current &&
-      (current.session.role === 'admin' ||
-        (current.session.role === 'organization' &&
-          current.session.address === result.record.organization) ||
-        (current.session.role === 'beneficiary' &&
-          current.session.address === result.record.recipientAddress));
+    // For organization-role sessions, confirm DB membership to deny cross-tenant detail reads.
+    let mayViewPrivateData = false;
+    if (current) {
+      if (current.session.role === 'admin') {
+        mayViewPrivateData = true;
+      } else if (current.session.role === 'organization') {
+        mayViewPrivateData = await isMemberOf(
+          current.session.address,
+          result.record.organization,
+          pool,
+        );
+      } else if (
+        current.session.role === 'beneficiary' &&
+        current.session.address === result.record.recipientAddress
+      ) {
+        mayViewPrivateData = true;
+      }
+    }
     response.json({
       record: mayViewPrivateData ? result.record : publicRecord(result.record, result.consent),
     });
@@ -1046,7 +1066,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
   }
   if (
     current.session.role !== 'admin' &&
-    existing.record.organization !== current.session.address
+    !(await isMemberOf(current.session.address, existing.record.organization, pool))
   ) {
     error(response, 403, 'Organizations can edit only their own records.');
     return;
@@ -1171,7 +1191,7 @@ router.post('/api/records/:id/void', noStore, async (request, response) => {
   }
   if (
     current.session.role !== 'admin' &&
-    existing.record.organization !== current.session.address
+    !(await isMemberOf(current.session.address, existing.record.organization, pool))
   ) {
     error(response, 403, 'Organizations can void only their own records.');
     return;

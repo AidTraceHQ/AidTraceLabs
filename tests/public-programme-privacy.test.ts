@@ -93,7 +93,14 @@ function recordRow(consent: boolean) {
 }
 
 function mockTransparencyQueries(consent: boolean) {
-  return vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
+  return vi.spyOn(pool, 'query').mockImplementation((async (sql: string, params?: unknown[]) => {
+    // isMemberOf — called when an org session is active to confirm tenant ownership.
+    // Its SQL binds (sessionWallet, recordOrgWallet). The only org member in this
+    // fixture is organizationWallet, so membership holds only when both match it.
+    if (sql.includes('SELECT EXISTS')) {
+      const member = params?.[0] === organizationWallet && params?.[1] === organizationWallet;
+      return { rows: [{ exists: member }], rowCount: 1 };
+    }
     if (sql.includes('SELECT ARRAY(')) {
       return {
         rows: [{ organizations: [organizationWallet], assets: ['USDC'] }],
