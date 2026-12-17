@@ -19,7 +19,7 @@ The Vite development server listens on port 5173 and proxies `/api` to port 3001
 
 ## Data Model
 
-All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. No foreign key declares `ON DELETE CASCADE`; PostgreSQL's default referential behavior applies.
+All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
 
 ### `schema_migrations`
 
@@ -123,6 +123,12 @@ Indexes: `challenges_wallet_expiry_idx(wallet_address, expires_at, used_at)`, th
 The void-field check requires `void_reason`, `voided_by`, and `voided_at` to be either all NULL or all populated. Migration 002 converts blank hashes to NULL, lowercases nonblank hashes, and adds `UNIQUE (network, tx_hash)`; PostgreSQL permits multiple NULLs under this unique constraint. Its preflight groups case-insensitively by network/hash and aborts with the duplicate rows if conflicts exist.
 
 Indexes: `aid_records_created_idx(created_at DESC, id DESC)`, `aid_records_organization_created_idx(organization_wallet, created_at DESC, id DESC)`, `aid_records_recipient_created_idx(recipient_wallet, created_at DESC, id DESC)`, `aid_records_network_status_date_idx(network, status, disbursement_date, id)`, `aid_records_network_status_created_idx(network, status, created_at DESC, id DESC)` (migration 005), the primary key, and the migration-002 unique index on `(network, tx_hash)`.
+
+### `programmes`, `disbursement_batches`, and `disbursement_batch_records`
+
+Migration 018 creates organization-owned programmes and batches. A composite foreign key requires each batch's programme to belong to the same organization. Batches require a reference, date, selected network (`testnet` or `mainnet`), and state (`draft`, `open`, `reconciled`, or `cancelled`).
+
+Batch-record links use composite foreign keys to require both the batch and aid record to match the link's organization and network. An aid record can belong to at most one batch. `disbursement_batch_totals` is a view that calculates record counts and exact stroop totals from linked records, grouped by asset code and issuer; totals are not stored on the batch. The schema only groups and summarizes existing aid records: it does not submit payments or release funds.
 
 ### `verification_results`
 
