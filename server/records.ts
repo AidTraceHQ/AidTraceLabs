@@ -75,6 +75,8 @@ type RecordRow = QueryResultRow & {
   verification_link: string | null;
   verification_memo: string | null;
   verification_memo_type: Verification['memoType'] | null;
+  verification_network: Verification['network'] | null;
+  verification_reference: string | null;
 };
 
 const recordStatuses = new Set<RecordStatus>([
@@ -239,6 +241,10 @@ function mapRecord(row: RecordRow): AidRecord {
       link: row.verification_link || undefined,
       reason: row.verification_reason || undefined,
     };
+    // Results stored before network/reference were persisted have NULLs: leave them absent
+    // rather than guessing from the record, which may have been edited since.
+    if (row.verification_network) record.verification.network = row.verification_network;
+    if (row.verification_reference) record.verification.reference = row.verification_reference;
     if (row.verification_memo !== null && row.verification_memo_type !== null) {
       record.verification.memo = row.verification_memo;
       record.verification.memoType = row.verification_memo_type;
@@ -259,6 +265,7 @@ const recordSelect = `
          v.amount_stroops::text AS verification_amount_stroops, v.asset_code AS verification_asset_code,
          v.asset_issuer AS verification_asset_issuer,
          v.memo AS verification_memo, v.memo_type AS verification_memo_type,
+         v.network AS verification_network, v.reference AS verification_reference,
          CASE WHEN v.ledger IS NULL THEN NULL ELSE
            CASE WHEN r.network = 'mainnet' THEN 'https://stellar.expert/explorer/public/tx/'
                 ELSE 'https://stellar.expert/explorer/testnet/tx/' END || r.tx_hash
@@ -268,7 +275,7 @@ const recordSelect = `
   LEFT JOIN LATERAL (
     SELECT vr.status, vr.checked_at, vr.differences_json, vr.reason, vr.ledger,
            vr.transaction_created_at, vr.source_account, vr.destination, vr.amount_stroops,
-           vr.asset_code, vr.asset_issuer, vr.memo, vr.memo_type
+           vr.asset_code, vr.asset_issuer, vr.memo, vr.memo_type, vr.network, vr.reference
     FROM verification_results vr
     WHERE vr.aid_record_id = r.id
     ORDER BY vr.checked_at DESC, vr.id DESC
@@ -298,6 +305,7 @@ function publicRecord(record: AidRecord, consent: boolean): AidRecord {
           ledger: undefined,
           memo: undefined,
           memoType: undefined,
+          reference: undefined,
         }
       : undefined,
   };
@@ -695,6 +703,7 @@ async function recordVerification(
     return {
       status: 'unverified',
       checkedAt: new Date().toISOString(),
+      network: record.network,
       differences: [],
       reason: 'No transaction hash was supplied.',
     };
@@ -722,8 +731,8 @@ async function storeVerification(
     `INSERT INTO verification_results
        (id, aid_record_id, status, differences_json, reason, ledger,
         transaction_created_at, source_account, destination, amount_stroops,
-        asset_code, asset_issuer, memo, memo_type, checked_at, cache_expires_at)
-     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(),
+        asset_code, asset_issuer, memo, memo_type, network, reference, checked_at, cache_expires_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(),
              CASE WHEN $3 IN ('verified', 'mismatch') THEN NOW() + INTERVAL '1 hour' END)`,
     [
       randomBytes(16).toString('hex'),
@@ -740,6 +749,8 @@ async function storeVerification(
       result.assetIssuer || null,
       result.memo && result.memoType ? result.memo : null,
       result.memo && result.memoType ? result.memoType : null,
+      result.network ?? null,
+      result.reference ?? null,
     ],
   );
   // Verification refreshes do not bump `version`, so they never invalidate an open edit.
@@ -1087,8 +1098,9 @@ router.put('/api/records/:id', noStore, async (request, response) => {
       );
       if (update.rowCount === 1) {
         await client.query(
-          `INSERT INTO verification_results (id, aid_record_id, status, differences_json, reason, checked_at)
-           VALUES ($1, $2, $3, '[]'::jsonb, $4, NOW())`,
+          `INSERT INTO verification_results
+             (id, aid_record_id, status, differences_json, reason, network, reference, checked_at)
+           VALUES ($1, $2, $3, '[]'::jsonb, $4, $5, $6, NOW())`,
           [
             randomBytes(16).toString('hex'),
             existing.record.id,
@@ -1096,6 +1108,8 @@ router.put('/api/records/:id', noStore, async (request, response) => {
             recordInput.txHash
               ? 'Record changed; verification is pending.'
               : 'No transaction hash was supplied.',
+            recordInput.network,
+            recordInput.txHash || null,
           ],
         );
         await writeAudit(
