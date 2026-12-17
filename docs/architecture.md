@@ -24,7 +24,7 @@ flowchart TB
 
 Wallet authentication creates a five-minute, single-use challenge. The wallet signs the challenge message and the server verifies the signature before storing hashed session/CSRF tokens. Each protected request resolves the current wallet role from PostgreSQL. Mutations require an allowed origin and session-bound CSRF token.
 
-Verification uses the selected network's Horizon endpoint. AidTrace stores the check result and history; the source, destination, amount, asset, and issuer must match on a single payment-like operation. Verification does not prove who controlled the recipient wallet or what happened after payment.
+Verification uses the selected network's Horizon endpoint. AidTrace stores the check result and history; the source, destination, amount, asset, and issuer must match on a single payment-like operation. See [payment verification](payment-verification.md) for outcomes, retry guidance, and limits. Verification does not prove who controlled the recipient wallet or what happened after payment.
 
 Public record responses use a separate projection. Without recipient consent, AidTrace replaces the recipient name with a stable HMAC-derived pseudonym and withholds the wallet, transaction hash, note, and selected verification details. The HMAC key is `PSEUDONYM_SECRET`, independent from `SESSION_SECRET`.
 

@@ -14,7 +14,9 @@ import {
 } from './network-preference';
 import { readThemePreference, writeThemePreference, type Theme } from './theme-preference';
 import { localDateString } from './date';
+import { formatAmount } from './amount';
 import { createToastScheduler } from './toast';
+import { streamStatusLabel, verificationAnnouncement } from './live-region';
 import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
@@ -76,6 +78,8 @@ type AidRecord = {
   verification?: {
     status: Verification;
     checkedAt: string;
+    network?: 'testnet' | 'mainnet';
+    reference?: string;
     differences: string[];
     ledger?: number;
     createdAt?: string;
@@ -125,10 +129,6 @@ const short = (value: string, left = 7, right = 5) =>
   value && value.length > left + right + 1
     ? value.slice(0, left) + '…' + value.slice(-right)
     : value || '—';
-const formatAmount = (value: string) => {
-  const [whole, fraction = ''] = value.split('.');
-  return BigInt(whole || '0').toLocaleString() + (fraction ? '.' + fraction : '');
-};
 const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong. Please try again.';
 const labelStatus = (status: Verification) =>
@@ -159,9 +159,9 @@ function mismatchDetails(record: AidRecord) {
     if (normalized.includes('amount')) {
       add(
         'Amount',
-        `${record.amount} ${record.asset}`,
+        `${formatAmount(record.amount)} ${record.asset}`,
         verification.amount
-          ? `${verification.amount} ${verification.asset || record.asset}`
+          ? `${formatAmount(verification.amount)} ${verification.asset || record.asset}`
           : 'Not available',
       );
     } else if (normalized.includes('asset')) {
@@ -301,6 +301,7 @@ export default function App() {
   const [activityStream, setActivityStream] = useState<
     'connecting' | 'live' | 'polling' | 'offline'
   >('offline');
+  const [verifyAnnouncement, setVerifyAnnouncement] = useState('');
   const activitySelectionRef = useRef('');
   const activityRequestRef = useRef(0);
   const activityPageRequestRef = useRef(false);
@@ -987,6 +988,7 @@ export default function App() {
     }
   }
   async function verifyRecord(record: AidRecord) {
+    setVerifyAnnouncement(verificationAnnouncement(labelStatus('pending')));
     setRecords((prev) => prev.map((r) => (r.id === record.id ? { ...r, status: 'pending' } : r)));
     try {
       const r = await api.post<{ record: AidRecord }>(
@@ -994,8 +996,10 @@ export default function App() {
         { csrfToken: session?.csrfToken },
       );
       await refreshRecordAfterAction(record.id, r.data.record);
+      setVerifyAnnouncement(verificationAnnouncement(labelStatus(r.data.record.status)));
       notify('Verification check completed: ' + labelStatus(r.data.record.status));
     } catch (e) {
+      setVerifyAnnouncement('');
       setError(messageOf(e));
       setRecords((previous) => previous.map((item) => (item.id === record.id ? record : item)));
     }
@@ -1373,6 +1377,9 @@ export default function App() {
             </button>
           </div>
         )}
+        <div className="sr-only" role="status" aria-live="polite">
+          {verifyAnnouncement}
+        </div>
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -1605,7 +1612,7 @@ export default function App() {
                         </td>
                         <td>{record.purpose}</td>
                         <td>
-                          {record.amount} {record.asset}
+                          {formatAmount(record.amount)} {record.asset}
                         </td>
                         <td>{record.network}</td>
                         <td>{record.date}</td>
@@ -1688,15 +1695,9 @@ export default function App() {
                 <h2>My Stellar activity</h2>
                 <p>Your activity is loaded from the selected public Horizon network.</p>
               </div>
-              <div className={`stream-status ${activityStream}`}>
+              <div className={`stream-status ${activityStream}`} role="status" aria-live="polite">
                 <span className="live-dot" />
-                {activityStream === 'live'
-                  ? 'Live stream'
-                  : activityStream === 'polling'
-                    ? 'Polling fallback'
-                    : activityStream === 'connecting'
-                      ? 'Connecting'
-                      : 'Offline'}
+                {streamStatusLabel(activityStream)}
               </div>
             </div>
             <div className="activity-stats">
@@ -1780,7 +1781,7 @@ export default function App() {
                       <tr key={item.id}>
                         <td>{item.type}</td>
                         <td>
-                          {item.amount} {item.asset}
+                          {formatAmount(item.amount)} {item.asset}
                         </td>
                         <td>{item.counterparty}</td>
                         <td>{item.date ? new Date(item.date).toLocaleString() : '—'}</td>
@@ -1877,7 +1878,7 @@ export default function App() {
                         <td>{record.recipient}</td>
                         <td>{record.purpose}</td>
                         <td>
-                          {record.amount} {record.asset}
+                          {formatAmount(record.amount)} {record.asset}
                         </td>
                         <td>{record.date}</td>
                         <td>
@@ -2373,7 +2374,7 @@ export default function App() {
               <div>
                 <dt>Amount</dt>
                 <dd>
-                  {selected.amount} {selected.asset}
+                  {formatAmount(selected.amount)} {selected.asset}
                   {selected.assetIssuer ? ` · issuer ${short(selected.assetIssuer)}` : ''}
                 </dd>
               </div>
