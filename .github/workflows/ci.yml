@@ -54,6 +54,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run check:migrations
       - name: Configure restricted runtime database role
         run: |
           PGPASSWORD=aidtrace_migration psql -h localhost -U aidtrace_migration -d aidtrace_test -v ON_ERROR_STOP=1 \
