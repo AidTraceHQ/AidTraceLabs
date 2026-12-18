@@ -26,7 +26,9 @@ export function createApiIpRateLimiter(windowMs: number, limit: number) {
     message: rateLimitExceededMessage,
     skip: (request) =>
       request.method === 'GET' &&
-      (request.path === '/transparency' || request.path === '/_healthcheck'),
+      (request.path === '/transparency' ||
+        request.path === '/_healthcheck' ||
+        request.path.startsWith('/public/programmes/')),
   });
 }
 

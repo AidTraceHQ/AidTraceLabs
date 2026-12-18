@@ -1,6 +1,6 @@
 # Public API
 
-This page documents the two public, read-only routes: `GET /api/transparency` and `GET /api/records/:id`. It is written from `server/records.ts`. The general route table is in [API](api.md), and what the verification status means is in [Payment verification](payment-verification.md).
+This page documents the public, read-only routes: `GET /api/transparency`, `GET /api/records/:id`, and `GET /api/public/programmes/:id`. It is written from `server/records.ts` and `server/public-programmes.ts`. The general route table is in [API](api.md), and what the verification status means is in [Payment verification](payment-verification.md).
 
 ## What the public API is, and is not
 
@@ -13,10 +13,11 @@ All examples on this page use synthetic data.
 
 ## Routes
 
-| Method and path         | Access                                       | Returns                                          |
-| ----------------------- | -------------------------------------------- | ------------------------------------------------ |
-| `GET /api/transparency` | Public; an optional session changes the view | A page of records, a status summary, and facets. |
-| `GET /api/records/:id`  | Public; an optional session changes the view | One record with the same privacy projection.     |
+| Method and path                  | Access                                       | Returns                                           |
+| -------------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| `GET /api/transparency`          | Public; an optional session changes the view | A page of records, a status summary, and facets.  |
+| `GET /api/records/:id`           | Public; an optional session changes the view | One record with the same privacy projection.      |
+| `GET /api/public/programmes/:id` | Public; no session required                  | One published programme, allowlisted fields only. |
 
 No login is needed. Without a session, or with a session that does not own the record, the response is the public projection described below. Only the owning organization and admins (and, for a single record, the recipient wallet itself) see the private fields.
 
@@ -108,6 +109,69 @@ The `summary` amounts are totals per status. They are money recorded as sent. Th
 ## `GET /api/records/:id`
 
 Returns `{ "record": { ... } }` with the same record shape and the same privacy projection as one entry of `records` above. An unknown id returns `404` with `{ "error": "Record not found." }`.
+
+## `GET /api/public/programmes/:id`
+
+Returns `{ "programme": { ... } }` for a programme whose `is_public` flag is true. A private or unknown programme returns `404` with `{ "error": "Programme not found." }`, so the public cannot tell whether an id belongs to a private programme.
+
+### Response
+
+```json
+{
+  "programme": {
+    "id": "prog-public",
+    "name": "Food parcels",
+    "organizationName": "Relief Org",
+    "summary": "Emergency food support for flood-affected households.",
+    "publishedAt": "2026-12-01T10:00:00.000Z",
+    "moneySent": [
+      {
+        "network": "testnet",
+        "asset": "USDC",
+        "assetIssuer": null,
+        "amount": "25",
+        "paymentCount": 2
+      }
+    ],
+    "aidDelivered": null
+  }
+}
+```
+
+| Field              | Meaning                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `id`               | Programme identifier.                                                                                  |
+| `name`             | Programme name.                                                                                        |
+| `organizationName` | The organization displaying the programme.                                                             |
+| `summary`          | The public-facing summary (`public_summary`).                                                          |
+| `publishedAt`      | When the programme was published, or `null`.                                                           |
+| `moneySent`        | Verified payments grouped by network, asset, and issuer. Money sent is tracked from verified payments. |
+| `aidDelivered`     | Always `null`. Aid delivered is a separate measure and is not inferred from payment movement.          |
+
+Each entry of `moneySent` contains only `network`, `asset`, `assetIssuer`, `amount`, and `paymentCount`.
+
+### Public fields
+
+Only these fields are serialized:
+
+| Field              |
+| ------------------ |
+| `id`               |
+| `name`             |
+| `organizationName` |
+| `summary`          |
+| `publishedAt`      |
+| `moneySent`        |
+| `aidDelivered`     |
+
+These are never part of the programme response:
+
+- beneficiary IDs and any beneficiary data
+- evidence files and their storage keys
+- organization and recipient wallets
+- internal notes, reviewer wallets, and funding or milestone record identifiers
+
+Responses are sent with `Cache-Control: no-store` and count toward the public read rate limit.
 
 ## Public fields
 
