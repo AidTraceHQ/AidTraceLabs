@@ -8,6 +8,8 @@
     "server/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
+    "tests/**/*.tsx",
+    "src/public/programme-status.ts",
     "src/vite-env.d.ts",
     "vitest.config.ts"
   ]
