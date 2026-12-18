@@ -47,6 +47,8 @@ Use concise Conventional Commit subjects, for example `fix: separate pseudonym s
 
 Database-backed tests need `TEST_DATABASE_URL` pointed at a dedicated disposable/test branch. Tests use Stellar Horizon mocks unless a test explicitly documents otherwise. Do not use real funds or production records.
 
+`tests/aidtrace-mvp-workflow.test.ts` is the deterministic donor-to-public-report journey. It needs no database or network: `tests/helpers/fake-storage.ts` replaces the pg pool with an in-memory fake that rejects any statement it does not know, and `tests/helpers/horizon-mock.ts` replaces `fetch` with a local Horizon double that rejects unexpected hosts. When a workflow module adds SQL, extend the fake; when delivery or acknowledgement stages land, add them to the journey as separate steps.
+
 ## Scope and evidence
 
 AidTrace checks transaction data on the selected Stellar network. A matching result does not establish a beneficiary's identity, consent, intended use, or real-world impact. Contributions must not imply otherwise. Do not add a Soroban contract or claim deployed services unless separately implemented and verified.
