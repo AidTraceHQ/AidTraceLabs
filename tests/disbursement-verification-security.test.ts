@@ -431,6 +431,54 @@ describe('POST /api/records/:id/reconcile', () => {
     );
   });
 
+  it('reports duplicate, not verified, when another active record holds the reference', async () => {
+    // This fake storage has no unique constraint, which models rows that predate it.
+    const txHash = '08'.repeat(32);
+    const id = await createRecord(txHash);
+    horizon.settle(txHash, {
+      sourceAccount: organization.address,
+      ledger: 88,
+      operations: [
+        {
+          type: 'payment',
+          from: organization.address,
+          to: recipient,
+          amount: '10',
+          asset_type: 'native',
+        },
+      ],
+    });
+    const reused = await request(app)
+      .post('/api/records')
+      .set('Origin', origin)
+      .set('Cookie', otherOrganization.cookie)
+      .send({
+        csrfToken: otherOrganization.csrfToken,
+        recipient: 'Other tenant recipient',
+        recipientAddress: recipient,
+        purpose: 'Food parcels',
+        amount: '10',
+        asset: 'XLM',
+        network: 'testnet',
+        date: '2026-12-01',
+        txHash,
+        note: '',
+      });
+    expect(reused.body.record.verification.status).toBe('duplicate');
+    writes.length = 0;
+    horizon.fetchMock.mockClear();
+
+    const response = await reconcile(id, validBody({ txHash }));
+
+    expect(response.status).toBe(200);
+    expect(response.body.record.verification.status).toBe('duplicate');
+    expect(JSON.stringify(response.body)).not.toContain(reused.body.record.id);
+    expect(JSON.stringify(response.body)).not.toContain(otherOrganization.address);
+    expect(horizon.fetchMock).not.toHaveBeenCalled();
+    expect(reconciliationAudits()).toHaveLength(1);
+    expect(JSON.parse(String(reconciliationAudits()[0].values[6])).status).toBe('duplicate');
+  });
+
   describe('rejected requests create no result and no audit event', () => {
     let id: string;
     const txHash = '03'.repeat(32);

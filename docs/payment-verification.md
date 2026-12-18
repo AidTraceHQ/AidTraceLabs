@@ -6,6 +6,7 @@ This page describes what AidTrace's payment verification does, which outcomes it
 
 - **AidTrace does not execute payments.** It never signs, submits, holds, or releases funds. A payment is made outside AidTrace with a Stellar wallet. AidTrace only records the details and checks them afterward.
 - **Verification is not delivery.** `VERIFIED` means a successful Stellar transaction contains a payment that matches the recorded details. It does not prove who controlled the recipient wallet, that the beneficiary received or used the aid, or that goods or services were delivered.
+- **One transaction is one payment.** A transaction reference (network and hash) can belong to only one active record. A reused reference is reported as `duplicate` and never becomes `verified`.
 - **A transaction hash alone never produces `VERIFIED`.** A hash only tells AidTrace which transaction to look up. The status is `verified` only when that transaction exists on the selected network, succeeded, and one payment operation in it matches the recorded organization wallet, recipient wallet, amount, asset, and issuer.
 - Verification reads the selected network's Horizon endpoint (testnet or mainnet). A hash is looked up only on the network chosen for the record; a testnet payment never verifies a mainnet record, or the reverse.
 
@@ -27,7 +28,7 @@ Matching is all-or-nothing on one operation. Fields matching across different op
 
 ## Outcomes
 
-A record's status is the status of its latest check, except that a voided record always shows `voided`. The check statuses are `verified`, `mismatch`, `not-found`, `unverified`, and `pending`.
+A record's status is the status of its latest check, except that a voided record always shows `voided`. The check statuses are `verified`, `mismatch`, `not-found`, `unverified`, `pending`, and `duplicate`.
 
 ### `verified`
 
@@ -75,6 +76,19 @@ The result also shows the closest operation (highest number of matching fields) 
 
 **What to do:** `pending` is not a failure of the payment. Request verification again after a short wait; scheduled re-checks also pick it up. If it persists, ask the operator to check the Horizon configuration (`HORIZON_TESTNET_URL`, `HORIZON_MAINNET_URL`). For transactions over the operation limit, AidTrace cannot verify them, so keep supporting evidence outside AidTrace.
 
+### `duplicate`
+
+**Meaning:** Another active (not voided) record already holds the same transaction reference, that is, the same network and hash. One transaction cannot be counted as several payments, so the check stops before Horizon is read and the record is never `verified`. The result's reason and only difference is `This transaction reference is already recorded for another payment on the selected network.` It does not say which record or organization holds the reference.
+
+Two layers produce this outcome:
+
+- The database constraint `UNIQUE (network, tx_hash)` (migration 002) stays in place. Creating or editing a record onto a reference that another record already holds, voided or not, is rejected with `409`, `"code": "duplicate_reference"` and `"status": "duplicate"`, and nothing is saved.
+- The verifier also asks, before every check, whether another active record holds the reference. This protects databases where the constraint is missing, and it is required by every caller of `checkTransaction` (record create, edit, manual verify and scheduled re-checks).
+
+The same hash on testnet and on mainnet is two different references. Each record is checked only on its own network and neither is a duplicate of the other.
+
+**What to do:** Check the hash. If the payment belongs to the other record, this record is a second entry for the same payment: void it with a reason. If this record is the right one, void the other record or correct its hash; the next check then runs normally. `duplicate` is not cached, so a re-check runs immediately. If the lookup itself fails, the result is `pending`, not `verified`.
+
 ### `voided`
 
 **Meaning:** The record was voided with a reason by its organization or an admin. Voiding does not delete it and does not reverse any payment. Later checks keep the record `voided` while still storing the result in history.
@@ -111,7 +125,7 @@ Every check is stored as a row in the record's verification history; earlier res
 - **Multiple payments:** a transaction may contain several payments; verification succeeds if any one of them matches.
 - **Amounts:** up to 7 decimal places, positive, and no larger than the maximum Stellar amount. Anything else is rejected when the record is saved.
 - **Assets:** codes are 1 to 12 letters or digits. Non-`XLM` assets need an issuer address; `XLM` must not have one.
-- **Hash format:** 64 hexadecimal characters, stored lowercase. A hash can belong to only one record per network.
+- **Hash format:** 64 hexadecimal characters, stored lowercase. A hash can belong to only one record per network; a reused reference is reported as `duplicate`.
 - **Operation limit:** up to 20 pages of 200 operations (4,000) are read; larger transactions end as `pending`.
 - **Response size and time:** each Horizon response is limited to 1 MiB and 10 seconds.
 - **Memos:** a memo (`text`, `id`, `hash`, `return`) is stored as evidence, truncated to 128 characters with NUL characters removed. It is **never** used for matching and does not change the outcome.

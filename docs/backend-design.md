@@ -109,28 +109,28 @@ Indexes: `challenges_wallet_expiry_idx(wallet_address, expires_at, used_at)`, th
 
 ### `aid_records`
 
-| Column                | Type          | Constraint/default                                                                          |
-| --------------------- | ------------- | ------------------------------------------------------------------------------------------- |
-| `id`                  | `TEXT`        | Primary key                                                                                 |
-| `organization_wallet` | `TEXT`        | `NOT NULL`; foreign key to `organizations.wallet_address`                                   |
-| `recipient_name`      | `TEXT`        | `NOT NULL`                                                                                  |
-| `recipient_wallet`    | `TEXT`        | `NOT NULL`; validated by the API, no foreign key                                            |
-| `purpose`             | `TEXT`        | `NOT NULL`                                                                                  |
-| `amount_stroops`      | `BIGINT`      | `NOT NULL CHECK (amount_stroops > 0)`                                                       |
-| `asset_code`          | `TEXT`        | `NOT NULL`                                                                                  |
-| `asset_issuer`        | `TEXT`        | Nullable                                                                                    |
-| `network`             | `TEXT`        | `NOT NULL`; check in `testnet`, `mainnet`                                                   |
-| `tx_hash`             | `TEXT`        | Nullable; unique with `network` after migration 002                                         |
-| `disbursement_date`   | `DATE`        | `NOT NULL`                                                                                  |
-| `note`                | `TEXT`        | `NOT NULL DEFAULT ''`                                                                       |
-| `recipient_consent`   | `BOOLEAN`     | `NOT NULL DEFAULT FALSE`                                                                    |
-| `status`              | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending`, `voided` |
-| `created_by`          | `TEXT`        | `NOT NULL`; foreign key to `users.wallet_address`                                           |
-| `created_at`          | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                                    |
-| `updated_at`          | `TIMESTAMPTZ` | Nullable                                                                                    |
-| `void_reason`         | `TEXT`        | Nullable                                                                                    |
-| `voided_by`           | `TEXT`        | Nullable; foreign key to `users.wallet_address`                                             |
-| `voided_at`           | `TIMESTAMPTZ` | Nullable                                                                                    |
+| Column                | Type          | Constraint/default                                                                                                                        |
+| --------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                  | `TEXT`        | Primary key                                                                                                                               |
+| `organization_wallet` | `TEXT`        | `NOT NULL`; foreign key to `organizations.wallet_address`                                                                                 |
+| `recipient_name`      | `TEXT`        | `NOT NULL`                                                                                                                                |
+| `recipient_wallet`    | `TEXT`        | `NOT NULL`; validated by the API, no foreign key                                                                                          |
+| `purpose`             | `TEXT`        | `NOT NULL`                                                                                                                                |
+| `amount_stroops`      | `BIGINT`      | `NOT NULL CHECK (amount_stroops > 0)`                                                                                                     |
+| `asset_code`          | `TEXT`        | `NOT NULL`                                                                                                                                |
+| `asset_issuer`        | `TEXT`        | Nullable                                                                                                                                  |
+| `network`             | `TEXT`        | `NOT NULL`; check in `testnet`, `mainnet`                                                                                                 |
+| `tx_hash`             | `TEXT`        | Nullable; unique with `network` after migration 002                                                                                       |
+| `disbursement_date`   | `DATE`        | `NOT NULL`                                                                                                                                |
+| `note`                | `TEXT`        | `NOT NULL DEFAULT ''`                                                                                                                     |
+| `recipient_consent`   | `BOOLEAN`     | `NOT NULL DEFAULT FALSE`                                                                                                                  |
+| `status`              | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending`, `duplicate`, `voided` (migration 028 adds `duplicate`) |
+| `created_by`          | `TEXT`        | `NOT NULL`; foreign key to `users.wallet_address`                                                                                         |
+| `created_at`          | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                                                                                  |
+| `updated_at`          | `TIMESTAMPTZ` | Nullable                                                                                                                                  |
+| `void_reason`         | `TEXT`        | Nullable                                                                                                                                  |
+| `voided_by`           | `TEXT`        | Nullable; foreign key to `users.wallet_address`                                                                                           |
+| `voided_at`           | `TIMESTAMPTZ` | Nullable                                                                                                                                  |
 
 The void-field check requires `void_reason`, `voided_by`, and `voided_at` to be either all NULL or all populated. Migration 002 converts blank hashes to NULL, lowercases nonblank hashes, and adds `UNIQUE (network, tx_hash)`; PostgreSQL permits multiple NULLs under this unique constraint. Its preflight groups case-insensitively by network/hash and aborts with the duplicate rows if conflicts exist.
 
@@ -144,24 +144,24 @@ Batch-record links use composite foreign keys to require both the batch and aid 
 
 ### `verification_results`
 
-| Column                   | Type          | Constraint/default                                                                |
-| ------------------------ | ------------- | --------------------------------------------------------------------------------- |
-| `id`                     | `TEXT`        | Primary key                                                                       |
-| `aid_record_id`          | `TEXT`        | `NOT NULL`; foreign key to `aid_records.id`                                       |
-| `status`                 | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending` |
-| `differences_json`       | `JSONB`       | `NOT NULL DEFAULT '[]'::jsonb`                                                    |
-| `reason`                 | `TEXT`        | Nullable                                                                          |
-| `ledger`                 | `BIGINT`      | Nullable                                                                          |
-| `transaction_created_at` | `TIMESTAMPTZ` | Nullable                                                                          |
-| `source_account`         | `TEXT`        | Nullable                                                                          |
-| `destination`            | `TEXT`        | Nullable                                                                          |
-| `amount_stroops`         | `BIGINT`      | Nullable                                                                          |
-| `asset_code`             | `TEXT`        | Nullable                                                                          |
-| `asset_issuer`           | `TEXT`        | Nullable                                                                          |
-| `memo`                   | `TEXT`        | Nullable; migration 003                                                           |
-| `memo_type`              | `TEXT`        | Nullable; check in `text`, `id`, `hash`, `return`; migration 003                  |
-| `checked_at`             | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                          |
-| `cache_expires_at`       | `TIMESTAMPTZ` | Nullable                                                                          |
+| Column                   | Type          | Constraint/default                                                                                                              |
+| ------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                     | `TEXT`        | Primary key                                                                                                                     |
+| `aid_record_id`          | `TEXT`        | `NOT NULL`; foreign key to `aid_records.id`                                                                                     |
+| `status`                 | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending`, `duplicate` (migration 028 adds `duplicate`) |
+| `differences_json`       | `JSONB`       | `NOT NULL DEFAULT '[]'::jsonb`                                                                                                  |
+| `reason`                 | `TEXT`        | Nullable                                                                                                                        |
+| `ledger`                 | `BIGINT`      | Nullable                                                                                                                        |
+| `transaction_created_at` | `TIMESTAMPTZ` | Nullable                                                                                                                        |
+| `source_account`         | `TEXT`        | Nullable                                                                                                                        |
+| `destination`            | `TEXT`        | Nullable                                                                                                                        |
+| `amount_stroops`         | `BIGINT`      | Nullable                                                                                                                        |
+| `asset_code`             | `TEXT`        | Nullable                                                                                                                        |
+| `asset_issuer`           | `TEXT`        | Nullable                                                                                                                        |
+| `memo`                   | `TEXT`        | Nullable; migration 003                                                                                                         |
+| `memo_type`              | `TEXT`        | Nullable; check in `text`, `id`, `hash`, `return`; migration 003                                                                |
+| `checked_at`             | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                                                                        |
+| `cache_expires_at`       | `TIMESTAMPTZ` | Nullable                                                                                                                        |
 
 Migration 003 adds `memo` and `memo_type` with named checks: `verification_results_memo_type_check` limits the type, and `verification_results_memo_pair_check` requires `memo` to be NULL exactly when `memo_type` is NULL. Existing rows keep NULL for both.
 
@@ -293,7 +293,7 @@ List limit defaults to 20 and must be an integer from 1 to 100. Cursors are sign
 
 ## Stellar Verification Rules
 
-`checkTransaction` uses the selected network's configured Horizon base URL, defaults to public Testnet/Mainnet Horizon endpoints, uses a 10-second request timeout, and performs read-only GET requests. It first checks transaction success, then reads operations in ascending pages of 200 with a 20-page bound.
+`checkTransaction` requires an `isReferenceClaimedElsewhere` lookup (built by `referenceClaimedElsewhere` in `server/payment-references.ts`), so no caller can skip the duplicate-reference guard. After the completeness check and before any Horizon request, it asks whether another active record holds the same network and lowercase hash; if so the result is `duplicate`, and if the lookup fails or returns anything but a boolean the result is `pending`. The lookup selects only `1`, never another record's id, organization or details. It uses the selected network's configured Horizon base URL, defaults to public Testnet/Mainnet Horizon endpoints, uses a 10-second request timeout, and performs read-only GET requests. It first checks transaction success, then reads operations in ascending pages of 200 with a 20-page bound.
 
 Eligible operation types are `payment`, `create_account`, `path_payment_strict_receive`, and `path_payment_strict_send`. One operation must match all of: source organization wallet, recipient wallet, exact amount in stroops, asset code, and issuer. Path strict-send uses destination amount/asset fields. Create-account uses account, starting balance, native XLM, and funder/source. Fields from separate operations are never combined. Reaching the operation page bound without a complete read yields `pending`.
 
@@ -303,6 +303,7 @@ Eligible operation types are `payment`, `create_account`, `path_payment_strict_r
 | `mismatch`   | Transaction is unsuccessful or no eligible operation fully matches; differences are recorded.                                               |
 | `not-found`  | Horizon returns 404 for the hash on the selected network.                                                                                   |
 | `unverified` | No transaction hash was supplied.                                                                                                           |
+| `duplicate`  | Another active (non-voided) record already holds the same network and transaction hash. Decided before Horizon is read; never `verified`.   |
 | `pending`    | Horizon is unavailable/unreadable, success is not confirmed, operation pagination is incomplete/over budget, or the Horizon URL is invalid. |
 | `voided`     | Aid-record status set by a void operation; it is not a verification-result status. Void preserves the record and history.                   |
 

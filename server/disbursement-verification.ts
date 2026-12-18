@@ -13,8 +13,9 @@ import { createHmac } from 'node:crypto';
 import { Router, type Response } from 'express';
 import { StrKey } from '@stellar/stellar-sdk';
 import { csrfMatches, rateLimit } from './auth.js';
-import { withTransaction } from './db.js';
+import { pool, withTransaction } from './db.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
+import { referenceClaimedElsewhere } from './payment-references.js';
 import { resolvePseudonymSecret } from './pseudonym.js';
 import {
   amountToStroops,
@@ -305,7 +306,12 @@ router.post('/api/records/:id/reconcile', noStore, async (request, response) => 
     assetCode: record.asset,
     assetIssuer: record.assetIssuer || null,
   };
-  const result = requireCompleteEvidence(await checkTransaction(payment), payment);
+  const result = requireCompleteEvidence(
+    await checkTransaction(payment, {
+      isReferenceClaimedElsewhere: referenceClaimedElsewhere(pool, record.id),
+    }),
+    payment,
+  );
 
   await withTransaction(async (client) => {
     await storeVerification(
