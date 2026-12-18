@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, type PageEnvelope } from './api';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, api, resetCursorStack } from './api';
 import { getNetwork, isConnected, requestAccess, signMessage } from '@stellar/freighter-api';
 import {
   networkPassphrase,
@@ -7,7 +7,26 @@ import {
   throwFreighterError,
   waitForFreighter,
 } from './freighter';
-import { readNetworkPreference, writeNetworkPreference } from './network-preference';
+import {
+  describeNetworkEnvironment,
+  readNetworkPreference,
+  writeNetworkPreference,
+} from './network-preference';
+import { readThemePreference, writeThemePreference, type Theme } from './theme-preference';
+import { localDateString } from './date';
+import { formatAmount } from './amount';
+import { createToastScheduler } from './toast';
+import { streamStatusLabel, verificationAnnouncement } from './live-region';
+import {
+  OrganizationSwitcher,
+  type OrganizationOption,
+} from './organizations/OrganizationSwitcher';
+import {
+  HORIZON_ACTIVITY_PAGE_SIZE,
+  mergeActivityItems,
+  parseHorizonActivityPage,
+  type HorizonActivityRecord,
+} from './activity';
 import {
   Activity,
   ArrowDownToLine,
@@ -33,14 +52,41 @@ import './fullstack.css';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
+type RecordFormField =
+  | 'recipient'
+  | 'recipientAddress'
+  | 'purpose'
+  | 'amount'
+  | 'assetCode'
+  | 'assetIssuer'
+  | 'date'
+  | 'txHash';
+const recordFormErrorMessages: Record<RecordFormField, string> = {
+  recipient: 'Enter a recipient name.',
+  recipientAddress: 'Enter the beneficiary Stellar public address (G…).',
+  purpose: 'Enter a purpose.',
+  amount: 'Enter a positive amount.',
+  assetCode: 'Enter an asset code.',
+  assetIssuer: 'Enter the asset issuer Stellar address (G…).',
+  date: 'Choose a disbursement date.',
+  txHash: 'A Stellar transaction hash must contain exactly 64 hexadecimal characters.',
+};
 type Verification = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
 type LedgerTotal = { status: Verification; asset: string; amount: string };
 type Session = {
   address: string;
   network: Network;
   role: Role;
+  activeOrganization: string | null;
   expiresAt: string;
   csrfToken: string;
+};
+type OrganizationMembership = {
+  organizationWallet: string;
+  organizationName: string;
+  memberWallet: string;
+  grantedBy: string;
+  createdAt?: string;
 };
 type AidRecord = {
   id: string;
@@ -63,6 +109,8 @@ type AidRecord = {
   verification?: {
     status: Verification;
     checkedAt: string;
+    network?: 'testnet' | 'mainnet';
+    reference?: string;
     differences: string[];
     ledger?: number;
     createdAt?: string;
@@ -73,9 +121,12 @@ type AidRecord = {
     assetIssuer?: string;
     link?: string;
     reason?: string;
+    memo?: string;
+    memoType?: 'text' | 'id' | 'hash' | 'return';
   };
   voidReason?: string;
   voidedAt?: string;
+  version: number;
 };
 type ActivityItem = {
   id: string;
@@ -109,10 +160,6 @@ const short = (value: string, left = 7, right = 5) =>
   value && value.length > left + right + 1
     ? value.slice(0, left) + '…' + value.slice(-right)
     : value || '—';
-const formatAmount = (value: string) => {
-  const [whole, fraction = ''] = value.split('.');
-  return BigInt(whole || '0').toLocaleString() + (fraction ? '.' + fraction : '');
-};
 const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'Something went wrong. Please try again.';
 const labelStatus = (status: Verification) =>
@@ -143,9 +190,9 @@ function mismatchDetails(record: AidRecord) {
     if (normalized.includes('amount')) {
       add(
         'Amount',
-        `${record.amount} ${record.asset}`,
+        `${formatAmount(record.amount)} ${record.asset}`,
         verification.amount
-          ? `${verification.amount} ${verification.asset || record.asset}`
+          ? `${formatAmount(verification.amount)} ${verification.asset || record.asset}`
           : 'Not available',
       );
     } else if (normalized.includes('asset')) {
@@ -188,6 +235,50 @@ const SkeletonRows = ({ columns = 6 }: { columns?: number }) => (
   </>
 );
 
+const focusable = 'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled';
+
+// While a dialog is open, focus stays inside it, Escape closes it, and the page behind it is
+// inert. On close, focus moves to the returnTo element, or else to the active section tab.
+function useDialogFocus(
+  open: boolean,
+  dialogRef: React.RefObject<HTMLElement | null>,
+  onClose: () => void,
+  returnTo: string,
+) {
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const background = document.querySelectorAll('.app > :not(.backdrop)');
+    for (const el of background) el.setAttribute('inert', '');
+    (dialog.querySelector<HTMLElement>(focusable) ?? dialog).focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) onClose();
+      const current = document.activeElement;
+      // Date inputs use Tab to move between their month, day, and year parts.
+      const isDate = current instanceof HTMLInputElement && current.type === 'date';
+      if (event.key !== 'Tab' || isDate) return;
+      // Step through the dialog's own controls, because Safari skips links on Tab by default.
+      event.preventDefault();
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(focusable));
+      const index = items.indexOf(current as HTMLElement);
+      const last = items.length - 1;
+      const next = event.shiftKey ? (index > 0 ? index - 1 : last) : index < last ? index + 1 : 0;
+      (items[next] ?? dialog).focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      // Remove inert first, because inert elements cannot take focus.
+      for (const el of background) el.removeAttribute('inert');
+      const target =
+        document.querySelector<HTMLElement>(returnTo) ??
+        document.querySelector<HTMLElement>('.tab.active');
+      target?.focus();
+    };
+  }, [open, dialogRef, onClose, returnTo]);
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [network, setNetwork] = useState<Network>(readNetworkPreference);
@@ -196,23 +287,42 @@ export default function App() {
   );
   const [records, setRecords] = useState<AidRecord[]>([]);
   const [organizationOptions, setOrganizationOptions] = useState<string[]>([]);
+  const [authorizedOrganizations, setAuthorizedOrganizations] = useState<OrganizationOption[]>([]);
+  const [organizationLoading, setOrganizationLoading] = useState(false);
+  const [organizationError, setOrganizationError] = useState('');
+  const [organizationMemberships, setOrganizationMemberships] = useState<OrganizationMembership[]>(
+    [],
+  );
   const [assetOptions, setAssetOptions] = useState<string[]>([]);
   const [ledgerTotals, setLedgerTotals] = useState<LedgerTotal[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
+  const [ledgerCursors, setLedgerCursors] = useState<Array<string | null>>(resetCursorStack());
+  const [ledgerCursorIndex, setLedgerCursorIndex] = useState(0);
+  const [ledgerHasMore, setLedgerHasMore] = useState(false);
+  const [ledgerPageLoading, setLedgerPageLoading] = useState(false);
   const [beneficiaryRecords, setBeneficiaryRecords] = useState<AidRecord[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [activityHasMore, setActivityHasMore] = useState(false);
+  const [activityPageLoading, setActivityPageLoading] = useState(false);
   const [audit, setAudit] = useState<AuditItem[]>([]);
   const [auditActionOptions, setAuditActionOptions] = useState<string[]>([]);
+  const [auditCursor, setAuditCursor] = useState<string | null>(null);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [roles, setRoles] = useState<
     { address: string; role: Role; updatedAt: string; updatedBy: string }[]
   >([]);
+  const [rolesCursor, setRolesCursor] = useState<string | null>(null);
+  const [rolesHasMore, setRolesHasMore] = useState(false);
+  const [rolesLoading, setRolesLoading] = useState(false);
   const [balance, setBalance] = useState('0');
   const [loading, setLoading] = useState(true);
   const [activityLoading, setActivityLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const [dark, setDark] = useState(false);
+  const [theme, setTheme] = useState<Theme>(readThemePreference);
+  const dark = theme === 'dark';
   const [search, setSearch] = useState('');
   const [orgFilter, setOrgFilter] = useState('all');
   const [assetFilter, setAssetFilter] = useState('all');
@@ -228,7 +338,18 @@ export default function App() {
   const [activityStream, setActivityStream] = useState<
     'connecting' | 'live' | 'polling' | 'offline'
   >('offline');
-  const [pageNumber, setPageNumber] = useState(1);
+  const [verifyAnnouncement, setVerifyAnnouncement] = useState('');
+  const activitySelectionRef = useRef('');
+  const activityRequestRef = useRef(0);
+  const activityPageRequestRef = useRef(false);
+  const activityCursorsRef = useRef<{
+    selection: string;
+    payments: string | null;
+    transactions: string | null;
+  }>({ selection: '', payments: null, transactions: null });
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+  activitySelectionRef.current = `${session?.address ?? ''}:${network}`;
   const [selected, setSelected] = useState<AidRecord | null>(null);
   const [recordConflictId, setRecordConflictId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -241,59 +362,149 @@ export default function App() {
     assetIssuer: '',
     network,
     txHash: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: localDateString(),
     note: '',
     recipientConsent: false,
   });
+  const [formPristine, setFormPristine] = useState(form);
+  const [recordFieldError, setRecordFieldError] = useState<{
+    field: RecordFormField;
+    message: string;
+  } | null>(null);
+  const recordFieldRefs = useRef<Partial<Record<RecordFormField, HTMLElement | null>>>({});
+  const assetCodeInputRef = useRef<HTMLInputElement>(null);
+  const formIsDirty = useMemo(
+    () =>
+      form.recipient !== formPristine.recipient ||
+      form.recipientAddress !== formPristine.recipientAddress ||
+      form.purpose !== formPristine.purpose ||
+      form.amount !== formPristine.amount ||
+      form.asset !== formPristine.asset ||
+      form.assetIssuer !== formPristine.assetIssuer ||
+      form.network !== formPristine.network ||
+      form.txHash !== formPristine.txHash ||
+      form.date !== formPristine.date ||
+      form.note !== formPristine.note ||
+      form.recipientConsent !== formPristine.recipientConsent,
+    [form, formPristine],
+  );
   const [roleAddress, setRoleAddress] = useState('');
   const [roleValue, setRoleValue] = useState<Role>('organization');
+  const [memberAddress, setMemberAddress] = useState('');
+  const [membershipOrganization, setMembershipOrganization] = useState('');
   const [auditAction, setAuditAction] = useState('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [voidReason, setVoidReason] = useState('');
+  const [voidReasonError, setVoidReasonError] = useState('');
+  const voidReasonInputRef = useRef<HTMLTextAreaElement>(null);
   const pageSize = 10;
   const transparencyRequestId = useRef(0);
-
-  const notify = useCallback((text: string) => {
-    setToast(text);
-    window.setTimeout(() => setToast(''), 3600);
+  const ledgerSeenCursors = useRef(new Set<string>());
+  const auditSeenCursors = useRef(new Set<string>());
+  const rolesSeenCursors = useRef(new Set<string>());
+  const auditCursorRef = useRef<string | null>(null);
+  const rolesCursorRef = useRef<string | null>(null);
+  const auditRequestInFlight = useRef(false);
+  const rolesRequestInFlight = useRef(false);
+  const formDialogRef = useRef<HTMLDivElement>(null);
+  const detailDialogRef = useRef<HTMLElement>(null);
+  const closeForm = useCallback(() => {
+    if (formIsDirty && !window.confirm('You have unsaved changes. Discard them?')) return;
+    setShowForm(false);
+  }, [formIsDirty]);
+  const closeDetail = useCallback(() => {
+    setSelected(null);
+    setRecordConflictId(null);
+    setVoidReasonError('');
   }, []);
-  const loadTransparency = useCallback(async () => {
-    const requestId = ++transparencyRequestId.current;
-    const params = new URLSearchParams();
-    if (search.trim()) params.set('q', search.trim());
-    if (orgFilter !== 'all') params.set('organization', orgFilter);
-    if (assetFilter !== 'all') params.set('asset', assetFilter);
-    if (networkFilter !== 'all') params.set('network', networkFilter);
-    if (statusFilter !== 'all') params.set('status', statusFilter);
-    if (fromDate) params.set('from', fromDate);
-    if (toDate) params.set('to', toDate);
-    params.set('limit', String(pageSize));
-    setLoading(true);
-    try {
-      const result = await api.get<PageEnvelope & { records?: AidRecord[] }>(
-        '/api/transparency?' + params.toString(),
-      );
-      if (requestId === transparencyRequestId.current) {
+  useDialogFocus(showForm, formDialogRef, closeForm, '#add-record');
+  useDialogFocus(!!selected, detailDialogRef, closeDetail, `[data-record-id="${selected?.id}"]`);
+  useLayoutEffect(() => {
+    if (form.asset === '') assetCodeInputRef.current?.focus();
+  }, [form.asset]);
+
+  function showRecordFieldError(field: RecordFormField, message: string) {
+    setError('');
+    setRecordFieldError({ field, message });
+    recordFieldRefs.current[field]?.focus();
+  }
+  function clearRecordFieldError(field: RecordFormField) {
+    setRecordFieldError((current) => (current?.field === field ? null : current));
+  }
+  function isRecordFormField(field: string): field is RecordFormField {
+    return Object.prototype.hasOwnProperty.call(recordFormErrorMessages, field);
+  }
+  function handleRecordFormInvalid(event: React.FormEvent<HTMLFormElement>) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const field = target.dataset.validationField;
+    if (!field || !isRecordFormField(field)) return;
+    event.preventDefault();
+    setError('');
+    setRecordFieldError({ field, message: recordFormErrorMessages[field] });
+    target.focus();
+  }
+
+  const toastScheduler = useMemo(() => createToastScheduler(setToast), []);
+  const notify = useCallback((text: string) => toastScheduler.show(text), [toastScheduler]);
+  useEffect(() => () => toastScheduler.cancel(), [toastScheduler]);
+  const fetchLedgerPage = useCallback(
+    async (index: number, cursors: Array<string | null>) => {
+      const requestId = ++transparencyRequestId.current;
+      const params = new URLSearchParams();
+      if (search.trim()) params.set('q', search.trim());
+      if (orgFilter !== 'all') params.set('organization', orgFilter);
+      if (assetFilter !== 'all') params.set('asset', assetFilter);
+      if (networkFilter !== 'all') params.set('network', networkFilter);
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (fromDate) params.set('from', fromDate);
+      if (toDate) params.set('to', toDate);
+      const query = params.toString();
+      const cursor = cursors[index] ?? null;
+      if (index === 0) setLoading(true);
+      else setLedgerPageLoading(true);
+      try {
+        const result = await api.getPage<AidRecord>(
+          '/api/transparency' + (query ? '?' + query : ''),
+          'records',
+          { limit: pageSize, cursor, seenCursors: ledgerSeenCursors.current },
+        );
+        if (requestId !== transparencyRequestId.current) return;
+        const next = typeof result.data.nextCursor === 'string' ? result.data.nextCursor : null;
         setRecords(result.data.records || []);
         setLedgerTotal(typeof result.data.total === 'number' ? result.data.total : 0);
+        setLedgerHasMore(result.data.hasMore === true);
         setOrganizationOptions(result.data.facets?.organizations || []);
         setAssetOptions(result.data.facets?.assets || []);
         setLedgerTotals(result.data.summary?.byStatus || []);
+        setLedgerCursorIndex(index);
+        setLedgerCursors(() => {
+          const stack = cursors.slice(0, index + 1);
+          if (next) stack.push(next);
+          return stack;
+        });
+      } catch (e) {
+        if (requestId === transparencyRequestId.current) setError(messageOf(e));
+      } finally {
+        if (requestId === transparencyRequestId.current) {
+          setLoading(false);
+          setLedgerPageLoading(false);
+        }
       }
-    } catch (e) {
-      if (requestId === transparencyRequestId.current) setError(messageOf(e));
-    } finally {
-      if (requestId === transparencyRequestId.current) setLoading(false);
-    }
-  }, [search, orgFilter, assetFilter, networkFilter, statusFilter, fromDate, toDate]);
+    },
+    [search, orgFilter, assetFilter, networkFilter, statusFilter, fromDate, toDate],
+  );
+  const loadTransparency = useCallback(async () => {
+    ledgerSeenCursors.current.clear();
+    const cursors = resetCursorStack();
+    setLedgerCursors(cursors);
+    setLedgerCursorIndex(0);
+    setLedgerHasMore(false);
+    await fetchLedgerPage(0, cursors);
+  }, [fetchLedgerPage]);
   async function getLatestRecord(recordId: string): Promise<AidRecord> {
-    const path = session?.role === 'beneficiary' ? '/api/beneficiary' : '/api/transparency';
-    const result = await api.getAllPages<AidRecord>(
-      path + '?q=' + encodeURIComponent(recordId),
-      'records',
-    );
-    const latest = result.data.records?.find((record) => record.id === recordId);
-    if (!latest) throw new Error('The latest record is no longer available.');
+    const result = await api.getRecord<AidRecord>(recordId);
+    const latest = result.data.record;
     setRecords((previous) => previous.map((record) => (record.id === recordId ? latest : record)));
     setBeneficiaryRecords((previous) =>
       previous.map((record) => (record.id === recordId ? latest : record)),
@@ -314,6 +525,8 @@ export default function App() {
     try {
       setSelected(await getLatestRecord(recordId));
       setRecordConflictId(null);
+      // The Reload latest button removes itself, so keep focus in the dialog.
+      detailDialogRef.current?.focus();
       setError('');
     } catch (e) {
       setError(messageOf(e));
@@ -330,34 +543,163 @@ export default function App() {
 
   function chooseNetwork(value: string) {
     if (value !== 'testnet' && value !== 'mainnet') return;
+    if (session && value !== session.network) {
+      notify(
+        'Network change blocked. This session is connected to ' +
+          session.network +
+          '. Sign out before switching to ' +
+          value +
+          '.',
+      );
+      return;
+    }
     setNetwork(value);
     writeNetworkPreference(value);
+    if (!session) void loadTransparency();
   }
-  const loadAudit = useCallback(async () => {
-    if (!session || session.role !== 'admin') return;
-    const params = new URLSearchParams();
-    if (auditAction !== 'all') params.set('action', auditAction);
-    if (auditSearch.trim()) params.set('q', auditSearch.trim());
-    const query = params.toString();
-    try {
-      const r = await api.getAllPages<AuditItem>(
-        '/api/audit' + (query ? '?' + query : ''),
-        'entries',
-      );
-      setAudit(r.data.entries || []);
-      setAuditActionOptions(r.data.facets?.actions || []);
-    } catch (e) {
-      setError(messageOf(e));
-    }
-  }, [session, auditAction, auditSearch]);
+  function toggleTheme() {
+    const nextTheme: Theme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(nextTheme);
+    writeThemePreference(nextTheme);
+  }
+  const loadAudit = useCallback(
+    async (options: { append?: boolean } = {}) => {
+      if (!session || session.role !== 'admin') return;
+      if (auditRequestInFlight.current) return;
+      auditRequestInFlight.current = true;
+      setAuditLoading(true);
+      const params = new URLSearchParams();
+      if (auditAction !== 'all') params.set('action', auditAction);
+      if (auditSearch.trim()) params.set('q', auditSearch.trim());
+      const query = params.toString();
+      const append = options.append === true;
+      if (!append) {
+        auditSeenCursors.current.clear();
+        auditCursorRef.current = null;
+        setAuditCursor(null);
+        setAuditHasMore(false);
+      }
+      try {
+        const r = await api.getPage<AuditItem>(
+          '/api/audit' + (query ? '?' + query : ''),
+          'entries',
+          {
+            limit: 20,
+            cursor: append ? auditCursorRef.current : null,
+            seenCursors: auditSeenCursors.current,
+          },
+        );
+        const entries = r.data.entries || [];
+        const next = typeof r.data.nextCursor === 'string' ? r.data.nextCursor : null;
+        setAudit((previous) => (append ? [...previous, ...entries] : entries));
+        setAuditActionOptions(r.data.facets?.actions || []);
+        setAuditHasMore(r.data.hasMore === true);
+        auditCursorRef.current = next;
+        setAuditCursor(next);
+      } catch (e) {
+        setError(messageOf(e));
+      } finally {
+        auditRequestInFlight.current = false;
+        setAuditLoading(false);
+      }
+    },
+    [session, auditAction, auditSearch],
+  );
   const restoreSession = useCallback(async () => {
     try {
       const r = await api.get<{ session: Session | null }>('/api/me');
       const restored = r.data.session;
       setSession(restored);
+      if (restored) setNetwork(restored.network);
     } catch (e) {
       setSession(null);
       setError(messageOf(e));
+    }
+  }, []);
+  const sessionAddress = session?.address;
+  useEffect(() => {
+    if (!sessionAddress) {
+      setAuthorizedOrganizations([]);
+      setOrganizationMemberships([]);
+      setOrganizationError('');
+      setOrganizationLoading(false);
+      return;
+    }
+    let active = true;
+    setOrganizationLoading(true);
+    void api
+      .get<{ organizations: OrganizationOption[]; activeOrganization: string | null }>(
+        '/api/organizations',
+      )
+      .then((result) => {
+        if (!active) return;
+        setAuthorizedOrganizations(result.data.organizations);
+        setSession((current) =>
+          current?.address === sessionAddress &&
+          current.activeOrganization !== result.data.activeOrganization
+            ? { ...current, activeOrganization: result.data.activeOrganization }
+            : current,
+        );
+        setMembershipOrganization((current) =>
+          result.data.organizations.some((organization) => organization.walletAddress === current)
+            ? current
+            : result.data.organizations[0]?.walletAddress || '',
+        );
+      })
+      .catch((cause: unknown) => {
+        if (active) setOrganizationError(messageOf(cause));
+      })
+      .finally(() => {
+        if (active) setOrganizationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionAddress]);
+  const loadOrganizationMemberships = useCallback(async () => {
+    if (session?.role !== 'admin') return;
+    try {
+      const result = await api.get<{ memberships: OrganizationMembership[] }>(
+        '/api/admin/organization-memberships',
+      );
+      setOrganizationMemberships(result.data.memberships);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }, [session?.role]);
+  const loadRoles = useCallback(async (options: { append?: boolean } = {}) => {
+    if (rolesRequestInFlight.current) return;
+    rolesRequestInFlight.current = true;
+    setRolesLoading(true);
+    const append = options.append === true;
+    if (!append) {
+      rolesSeenCursors.current.clear();
+      rolesCursorRef.current = null;
+      setRolesCursor(null);
+      setRolesHasMore(false);
+    }
+    try {
+      const r = await api.getPage<{
+        address: string;
+        role: Role;
+        updatedAt: string;
+        updatedBy: string;
+      }>('/api/admin/roles', 'roles', {
+        limit: 20,
+        cursor: append ? rolesCursorRef.current : null,
+        seenCursors: rolesSeenCursors.current,
+      });
+      const nextRoles = r.data.roles || [];
+      const next = typeof r.data.nextCursor === 'string' ? r.data.nextCursor : null;
+      setRoles((previous) => (append ? [...previous, ...nextRoles] : nextRoles));
+      setRolesHasMore(r.data.hasMore === true);
+      rolesCursorRef.current = next;
+      setRolesCursor(next);
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      rolesRequestInFlight.current = false;
+      setRolesLoading(false);
     }
   }, []);
   useEffect(() => {
@@ -366,69 +708,108 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => void loadTransparency(), 200);
     return () => window.clearTimeout(timer);
-  }, [loadTransparency]);
+  }, [loadTransparency, sortBy, sortDir]);
   useEffect(() => {
-    if (session?.role === 'admin') {
-      void loadAudit();
-      void loadRoles();
-    }
+    if (session?.role === 'admin') void loadRoles();
+  }, [session, loadRoles]);
+  useEffect(() => {
+    if (session?.role === 'admin') void loadAudit();
   }, [session, loadAudit]);
+  useEffect(() => {
+    if (session?.role === 'admin') void loadOrganizationMemberships();
+  }, [session, loadOrganizationMemberships]);
   useEffect(() => {
     if (page === 'beneficiary' && session) void loadBeneficiaryRecords();
   }, [page, session, loadBeneficiaryRecords]);
-  async function loadRoles() {
-    try {
-      const r = await api.getAllPages<{
-        address: string;
-        role: Role;
-        updatedAt: string;
-        updatedBy: string;
-      }>('/api/admin/roles', 'roles');
-      setRoles(r.data.roles || []);
-    } catch (e) {
-      setError(messageOf(e));
-    }
-  }
 
   const loadActivity = useCallback(
-    async (address: string, selectedNetwork: Network) => {
-      setActivityLoading(true);
+    async (
+      address: string,
+      selectedNetwork: Network,
+      mode: 'reset' | 'refresh' | 'older' = 'reset',
+    ) => {
+      const selection = `${address}:${selectedNetwork}`;
+      if (activitySelectionRef.current !== selection) return;
+      if (mode === 'older' && activityPageRequestRef.current) return;
+      const requestId = ++activityRequestRef.current;
+      if (mode === 'older') {
+        activityPageRequestRef.current = true;
+        setActivityPageLoading(true);
+      } else if (mode === 'reset') {
+        activityCursorsRef.current = { selection, payments: null, transactions: null };
+        setActivityHasMore(false);
+        setActivityLoading(true);
+      }
+
       try {
         const base = horizon[selectedNetwork];
+        const accountUrl = base + '/accounts/' + encodeURIComponent(address);
+        const cursors =
+          activityCursorsRef.current.selection === selection
+            ? activityCursorsRef.current
+            : { selection, payments: null, transactions: null };
+        const paramsFor = (cursor: string | null, includeFailed = false) => {
+          const params = new URLSearchParams({
+            order: 'desc',
+            limit: String(HORIZON_ACTIVITY_PAGE_SIZE + 1),
+          });
+          if (cursor) params.set('cursor', cursor);
+          if (includeFailed) params.set('include_failed', 'true');
+          return params.toString();
+        };
+        const pageUrl = (resource: 'payments' | 'transactions', cursor: string | null) =>
+          `${accountUrl}/${resource}?${paramsFor(cursor, resource === 'transactions')}`;
         const [accountRes, paymentsRes, txRes] = await Promise.all([
-          fetch(base + '/accounts/' + encodeURIComponent(address), {
-            headers: { Accept: 'application/json' },
-          }),
-          fetch(
-            base + '/accounts/' + encodeURIComponent(address) + '/payments?order=desc&limit=50',
-            { headers: { Accept: 'application/json' } },
-          ),
-          fetch(
-            base +
-              '/accounts/' +
-              encodeURIComponent(address) +
-              '/transactions?order=desc&limit=50&include_failed=true',
-            { headers: { Accept: 'application/json' } },
-          ),
+          mode === 'older'
+            ? Promise.resolve(null)
+            : fetch(accountUrl, { headers: { Accept: 'application/json' } }),
+          cursors.payments || mode !== 'older'
+            ? fetch(pageUrl('payments', mode === 'older' ? cursors.payments : null), {
+                headers: { Accept: 'application/json' },
+              })
+            : Promise.resolve(null),
+          cursors.transactions || mode !== 'older'
+            ? fetch(pageUrl('transactions', mode === 'older' ? cursors.transactions : null), {
+                headers: { Accept: 'application/json' },
+              })
+            : Promise.resolve(null),
         ]);
-        if (accountRes.status === 404)
+        if (accountRes?.status === 404)
           throw new Error(
             'Wallet account not found on ' +
               selectedNetwork +
               '. Switch network or fund the Testnet account.',
           );
-        if (!accountRes.ok || !paymentsRes.ok || !txRes.ok)
+        if (
+          (accountRes && !accountRes.ok) ||
+          (paymentsRes && !paymentsRes.ok) ||
+          (txRes && !txRes.ok)
+        )
           throw new Error('Horizon is unavailable. Your records are safe; activity will retry.');
-        const account = (await accountRes.json()) as {
-          balances?: { asset_type: string; balance: string }[];
-        };
-        const payments = (await paymentsRes.json()) as {
-          _embedded?: { records?: Record<string, unknown>[] };
-        };
-        const txs = (await txRes.json()) as { _embedded?: { records?: Record<string, unknown>[] } };
-        setBalance(account.balances?.find((b) => b.asset_type === 'native')?.balance || '0');
-        const published = records.filter((r) => r.network === selectedNetwork && r.txHash);
-        const payItems: ActivityItem[] = (payments._embedded?.records || []).map((p, i) => {
+        const account = accountRes
+          ? ((await accountRes.json()) as {
+              balances?: { asset_type: string; balance: string }[];
+            })
+          : null;
+        const paymentsPage = paymentsRes
+          ? parseHorizonActivityPage(
+              (await paymentsRes.json()) as { _embedded?: { records?: HorizonActivityRecord[] } },
+            )
+          : { records: [], nextCursor: null };
+        const txPage = txRes
+          ? parseHorizonActivityPage(
+              (await txRes.json()) as { _embedded?: { records?: HorizonActivityRecord[] } },
+            )
+          : { records: [], nextCursor: null };
+        if (activitySelectionRef.current !== selection || requestId !== activityRequestRef.current)
+          return;
+        if (account) {
+          setBalance(account.balances?.find((b) => b.asset_type === 'native')?.balance || '0');
+        }
+        const published = recordsRef.current.filter(
+          (r) => r.network === selectedNetwork && r.txHash,
+        );
+        const payItems: ActivityItem[] = paymentsPage.records.map((p, i) => {
           const hash = String(p.transaction_hash || '');
           const source = String(p.from || p.source_account || '');
           const dest = String(p.to || '');
@@ -448,8 +829,8 @@ export default function App() {
           };
         });
         const hashes = new Set(payItems.map((p) => p.hash));
-        const txItems: ActivityItem[] = (txs._embedded?.records || [])
-          .filter((t) => !hashes.has(String(t.hash || '')))
+        const txItems: ActivityItem[] = txPage.records
+          .filter((t) => !t.hash || !hashes.has(String(t.hash)))
           .map((t, i) => ({
             id: String(t.id || t.hash || i),
             hash: String(t.hash || ''),
@@ -461,24 +842,64 @@ export default function App() {
             status: t.successful ? 'Successful' : 'Failed',
             network: selectedNetwork,
           }));
-        setActivity(
-          [...payItems, ...txItems]
-            .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
-            .slice(0, 100),
+        const incoming = [...payItems, ...txItems];
+        setActivity((previous) =>
+          mode === 'older' || mode === 'refresh'
+            ? mergeActivityItems(previous, incoming)
+            : mergeActivityItems([], incoming),
+        );
+        if (mode !== 'refresh') {
+          activityCursorsRef.current = {
+            selection,
+            payments: mode === 'older' && !paymentsRes ? cursors.payments : paymentsPage.nextCursor,
+            transactions: mode === 'older' && !txRes ? cursors.transactions : txPage.nextCursor,
+          };
+        } else if (activityCursorsRef.current.selection !== selection) {
+          activityCursorsRef.current = {
+            selection,
+            payments: paymentsPage.nextCursor,
+            transactions: txPage.nextCursor,
+          };
+        } else {
+          activityCursorsRef.current = {
+            ...activityCursorsRef.current,
+            payments: activityCursorsRef.current.payments ?? paymentsPage.nextCursor,
+            transactions: activityCursorsRef.current.transactions ?? txPage.nextCursor,
+          };
+        }
+        setActivityHasMore(
+          Boolean(activityCursorsRef.current.payments || activityCursorsRef.current.transactions),
         );
         setError('');
       } catch (e) {
-        setError(messageOf(e));
+        if (activitySelectionRef.current === selection && requestId === activityRequestRef.current)
+          setError(messageOf(e));
       } finally {
-        setActivityLoading(false);
+        if (mode === 'older' && activitySelectionRef.current === selection) {
+          activityPageRequestRef.current = false;
+          setActivityPageLoading(false);
+        } else if (requestId === activityRequestRef.current) {
+          if (mode === 'reset') {
+            setActivityLoading(false);
+          }
+        }
       }
     },
-    [records],
+    [],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!session) {
+      activityRequestRef.current += 1;
+      activityCursorsRef.current = {
+        selection: `:${network}`,
+        payments: null,
+        transactions: null,
+      };
       setActivity([]);
+      setActivityHasMore(false);
+      setActivityLoading(false);
+      setActivityPageLoading(false);
       setBalance('0');
       setActivityStream('offline');
       return;
@@ -486,14 +907,27 @@ export default function App() {
     let source: EventSource | null = null;
     let pollTimer: number | undefined;
     let closed = false;
+    activityRequestRef.current += 1;
+    activityCursorsRef.current = {
+      selection: `${session.address}:${network}`,
+      payments: null,
+      transactions: null,
+    };
+    activityPageRequestRef.current = false;
+    setActivity([]);
+    setActivityHasMore(false);
+    setActivityPageLoading(false);
     setActivityStream('connecting');
     const startPolling = () => {
       if (closed) return;
       setActivityStream('polling');
       if (pollTimer) window.clearInterval(pollTimer);
-      pollTimer = window.setInterval(() => void loadActivity(session.address, network), 30000);
+      pollTimer = window.setInterval(
+        () => void loadActivity(session.address, network, 'refresh'),
+        30000,
+      );
     };
-    void loadActivity(session.address, network);
+    void loadActivity(session.address, network, 'reset');
     try {
       source = new EventSource(
         horizon[network] +
@@ -511,7 +945,7 @@ export default function App() {
       source.onmessage = (event) => {
         try {
           const payment = JSON.parse(event.data) as { transaction_hash?: string };
-          if (payment.transaction_hash) void loadActivity(session.address, network);
+          if (payment.transaction_hash) void loadActivity(session.address, network, 'refresh');
         } catch {
           /* Ignore malformed stream frames and keep listening. */
         }
@@ -593,6 +1027,35 @@ export default function App() {
       setBusy(false);
     }
   }
+  async function selectOrganization(organizationWallet: string) {
+    if (!session) return;
+    if (organizationWallet === session.activeOrganization) return;
+    setOrganizationLoading(true);
+    setOrganizationError('');
+    try {
+      const result = await api.post<{ activeOrganization: string | null }>(
+        '/api/organizations/active',
+        {
+          csrfToken: session.csrfToken,
+          organizationWallet,
+        },
+      );
+      if (result.data.activeOrganization !== organizationWallet) {
+        throw new Error('The active organization could not be confirmed. Try again.');
+      }
+      setSession((current) =>
+        current ? { ...current, activeOrganization: result.data.activeOrganization } : current,
+      );
+      setRecords([]);
+      setSelected(null);
+      setRecordConflictId(null);
+      await loadTransparency();
+    } catch (cause) {
+      setOrganizationError(messageOf(cause));
+    } finally {
+      setOrganizationLoading(false);
+    }
+  }
   async function disconnect(everywhere = false) {
     try {
       await api.post(everywhere ? '/api/auth/logout-everywhere' : '/api/auth/logout', {
@@ -627,25 +1090,29 @@ export default function App() {
   }
   async function saveRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setRecordFieldError(null);
     if (!session) {
       setError('Connect your wallet first.');
       return;
     }
-    if (
-      !form.recipient.trim() ||
-      !form.purpose.trim() ||
-      !Number.isFinite(Number(form.amount)) ||
-      Number(form.amount) <= 0
-    ) {
-      setError('Enter a recipient, purpose and positive amount.');
+    if (!form.recipient.trim()) {
+      showRecordFieldError('recipient', recordFormErrorMessages.recipient);
+      return;
+    }
+    if (!form.purpose.trim()) {
+      showRecordFieldError('purpose', recordFormErrorMessages.purpose);
+      return;
+    }
+    if (!Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0) {
+      showRecordFieldError('amount', recordFormErrorMessages.amount);
       return;
     }
     if (!isAddress(form.recipientAddress)) {
-      setError('Enter the beneficiary Stellar public address (G…).');
+      showRecordFieldError('recipientAddress', recordFormErrorMessages.recipientAddress);
       return;
     }
     if (form.txHash && !/^[0-9a-fA-F]{64}$/.test(form.txHash.trim())) {
-      setError('A Stellar transaction hash must contain exactly 64 hexadecimal characters.');
+      showRecordFieldError('txHash', recordFormErrorMessages.txHash);
       return;
     }
     setBusy(true);
@@ -681,25 +1148,30 @@ export default function App() {
     }
   }
   async function verifyRecord(record: AidRecord) {
+    setVerifyAnnouncement(verificationAnnouncement(labelStatus('pending')));
     setRecords((prev) => prev.map((r) => (r.id === record.id ? { ...r, status: 'pending' } : r)));
     try {
       const r = await api.post<{ record: AidRecord }>(
         '/api/records/' + encodeURIComponent(record.id) + '/verify',
         { csrfToken: session?.csrfToken },
       );
-      await loadTransparency();
       await refreshRecordAfterAction(record.id, r.data.record);
+      setVerifyAnnouncement(verificationAnnouncement(labelStatus(r.data.record.status)));
       notify('Verification check completed: ' + labelStatus(r.data.record.status));
     } catch (e) {
+      setVerifyAnnouncement('');
       setError(messageOf(e));
-      await loadTransparency();
+      setRecords((previous) => previous.map((item) => (item.id === record.id ? record : item)));
     }
   }
   async function voidRecord(record: AidRecord) {
     if (!voidReason.trim()) {
-      setError('Provide a reason before voiding this record.');
+      setError('');
+      setVoidReasonError('Provide a reason before voiding this record.');
+      voidReasonInputRef.current?.focus();
       return;
     }
+    setVoidReasonError('');
     try {
       const result = await api.post<{ record: AidRecord }>(
         '/api/records/' + encodeURIComponent(record.id) + '/void',
@@ -710,6 +1182,7 @@ export default function App() {
       );
       await refreshRecordAfterAction(record.id, result.data.record);
       setVoidReason('');
+      setVoidReasonError('');
       setSelected(null);
       setRecordConflictId(null);
       await loadTransparency();
@@ -739,13 +1212,15 @@ export default function App() {
           date: selected.date,
           note: selected.note,
           recipientConsent: selected.recipientConsent === true,
+          // The version this form was loaded with; a newer edit elsewhere makes the server reply 409.
+          expectedVersion: selected.version,
         },
       );
       await refreshRecordAfterAction(selected.id, r.data.record);
-      await loadTransparency();
       notify('Record updated and audit-logged.');
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
+        // Keep the typed input in the form; the user chooses when to reload the latest version.
         setRecordConflictId(selected.id);
         return;
       }
@@ -785,6 +1260,45 @@ export default function App() {
       notify('Wallet role removed and audit-logged.');
     } catch (e) {
       setError(messageOf(e));
+    }
+  }
+  async function saveOrganizationMembership() {
+    if (!session) return;
+    try {
+      await api.post('/api/admin/organization-memberships', {
+        csrfToken: session.csrfToken,
+        organizationWallet: membershipOrganization,
+        memberWallet: memberAddress.trim(),
+      });
+      setMemberAddress('');
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership updated and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
+  async function removeOrganizationMembership(membership: OrganizationMembership) {
+    if (
+      !session ||
+      !window.confirm(
+        'Remove ' + short(membership.memberWallet) + ' from ' + membership.organizationName + '?',
+      )
+    )
+      return;
+    try {
+      await api.delete(
+        '/api/admin/organization-memberships/' +
+          encodeURIComponent(membership.organizationWallet) +
+          '/' +
+          encodeURIComponent(membership.memberWallet),
+        { csrfToken: session.csrfToken },
+      );
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership removed and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
     }
   }
 
@@ -831,6 +1345,7 @@ export default function App() {
     sortBy,
     sortDir,
   ]);
+  const activityRangeInvalid = Boolean(activityFrom && activityTo && activityFrom > activityTo);
   const filteredActivity = useMemo(
     () =>
       activity.filter(
@@ -840,10 +1355,10 @@ export default function App() {
             .toLowerCase()
             .includes(search.toLowerCase()) &&
           (activityType === 'all' || a.type === activityType) &&
-          (!activityFrom || a.date.slice(0, 10) >= activityFrom) &&
-          (!activityTo || a.date.slice(0, 10) <= activityTo),
+          (activityRangeInvalid || !activityFrom || a.date.slice(0, 10) >= activityFrom) &&
+          (activityRangeInvalid || !activityTo || a.date.slice(0, 10) <= activityTo),
       ),
-    [activity, search, activityType, activityFrom, activityTo],
+    [activity, search, activityType, activityFrom, activityTo, activityRangeInvalid],
   );
   const filteredAudit = useMemo(
     () =>
@@ -858,23 +1373,26 @@ export default function App() {
     [audit, auditAction, auditSearch],
   );
   const verified = records.filter((r) => r.status === 'verified' && !r.voidedAt);
-  const pageCount = Math.max(1, Math.ceil(filteredAid.length / pageSize));
-  const visibleAid = filteredAid.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+  const pageCount = Math.max(1, Math.ceil((ledgerTotal || filteredAid.length) / pageSize));
+  const visibleAid = filteredAid;
+  const ledgerRangeStart = ledgerCursorIndex * pageSize + (visibleAid.length ? 1 : 0);
+  const ledgerRangeEnd = ledgerCursorIndex * pageSize + visibleAid.length;
+  const canGoLedgerPrevious = ledgerCursorIndex > 0 && !ledgerPageLoading;
+  const canGoLedgerNext =
+    !ledgerPageLoading && typeof ledgerCursors[ledgerCursorIndex + 1] === 'string';
   const verifiedTotals = ledgerTotals.filter((total) => total.status === 'verified');
   const otherStatusTotals = ledgerTotals
     .filter((total) => total.status !== 'verified')
     .map((total) => `${labelStatus(total.status)}: ${formatAmount(total.amount)} ${total.asset}`);
-  const canManageRecords = session?.role === 'organization' || session?.role === 'admin';
+  const canManageRecords = session?.role === 'admin' || Boolean(session?.activeOrganization);
   const canVoidSelected =
     !!selected &&
     !!session &&
     (session.role === 'admin' ||
-      (session.role === 'organization' && selected.organization === session.address));
+      (session.activeOrganization === selected.organization && !!session.activeOrganization));
   const selectedDifferences = selected?.verification?.differences || [];
   const selectedMismatchDetails = selected ? mismatchDetails(selected) : [];
-  useEffect(() => {
-    setPageNumber(1);
-  }, [search, orgFilter, assetFilter, networkFilter, statusFilter, fromDate, toDate]);
+  const environment = describeNetworkEnvironment(network);
 
   function sortRecords(field: string) {
     if (sortBy === field) setSortDir((current) => (current === 'asc' ? 'desc' : 'asc'));
@@ -963,7 +1481,7 @@ export default function App() {
           <button
             className="icon-button"
             aria-label={dark ? 'Use light theme' : 'Use dark theme'}
-            onClick={() => setDark((value) => !value)}
+            onClick={toggleTheme}
           >
             {dark ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -998,6 +1516,27 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {session && (
+        <OrganizationSwitcher
+          organizations={authorizedOrganizations}
+          activeOrganization={session.activeOrganization}
+          loading={organizationLoading}
+          error={organizationError}
+          onSelect={(organizationWallet) => void selectOrganization(organizationWallet)}
+        />
+      )}
+
+      <div className={`network-banner ${network}`} role="status" aria-live="polite">
+        {environment.isTestnet ? (
+          <CircleAlert size={16} aria-hidden="true" />
+        ) : (
+          <ShieldCheck size={16} aria-hidden="true" />
+        )}
+        <span>
+          <strong>{environment.label} environment.</strong> {environment.message}
+        </span>
+      </div>
 
       <main>
         <section className="hero">
@@ -1051,6 +1590,9 @@ export default function App() {
             </button>
           </div>
         )}
+        <div className="sr-only" role="status" aria-live="polite">
+          {verifyAnnouncement}
+        </div>
         {toast && (
           <div className="toast" role="status">
             {toast}
@@ -1118,7 +1660,15 @@ export default function App() {
                   Export CSV
                 </button>
                 {canManageRecords && (
-                  <button className="button primary compact" onClick={() => setShowForm(true)}>
+                  <button
+                    className="button primary compact"
+                    id="add-record"
+                    onClick={() => {
+                      setFormPristine(form);
+                      setRecordFieldError(null);
+                      setShowForm(true);
+                    }}
+                  >
                     <Plus size={14} />
                     Add record
                   </button>
@@ -1161,10 +1711,7 @@ export default function App() {
                   aria-label="Search records"
                   placeholder="Search purpose, organization or record"
                   value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    setPageNumber(1);
-                  }}
+                  onChange={(event) => setSearch(event.target.value)}
                 />
               </label>
               <select
@@ -1279,7 +1826,7 @@ export default function App() {
                         </td>
                         <td>{record.purpose}</td>
                         <td>
-                          {record.amount} {record.asset}
+                          {formatAmount(record.amount)} {record.asset}
                         </td>
                         <td>{record.network}</td>
                         <td>{record.date}</td>
@@ -1290,7 +1837,11 @@ export default function App() {
                           </span>
                         </td>
                         <td>
-                          <button className="text-button" onClick={() => setSelected(record)}>
+                          <button
+                            className="text-button"
+                            data-record-id={record.id}
+                            onClick={() => setSelected(record)}
+                          >
                             View <ArrowUpRight size={13} />
                           </button>
                         </td>
@@ -1310,28 +1861,38 @@ export default function App() {
             <div className="pagination">
               <span>
                 {ledgerTotal
-                  ? `Showing 1–${Math.min(records.length, ledgerTotal)} of ${ledgerTotal}`
+                  ? `Showing ${ledgerRangeStart}–${ledgerRangeEnd} of ${ledgerTotal}`
                   : 'No records'}
               </span>
-              <div>
+              <div className="pagination-actions">
                 <button
                   className="button secondary compact"
-                  disabled={pageNumber <= 1}
-                  onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
+                  disabled={!canGoLedgerPrevious}
+                  onClick={() => void fetchLedgerPage(ledgerCursorIndex - 1, ledgerCursors)}
                 >
                   Previous
                 </button>
                 <span>
-                  Page {pageNumber} of {pageCount}
+                  Page {ledgerCursorIndex + 1} of {pageCount}
+                  {ledgerPageLoading ? ' · Loading…' : ''}
                 </span>
                 <button
                   className="button secondary compact"
-                  disabled={pageNumber >= pageCount}
-                  onClick={() => setPageNumber((value) => Math.min(pageCount, value + 1))}
+                  disabled={!canGoLedgerNext}
+                  onClick={() => void fetchLedgerPage(ledgerCursorIndex + 1, ledgerCursors)}
                 >
                   Next
                 </button>
+                {error && !loading && (
+                  <button
+                    className="button secondary compact pagination-retry"
+                    onClick={() => void fetchLedgerPage(ledgerCursorIndex, ledgerCursors)}
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
+              {!ledgerHasMore && visibleAid.length > 0 && <p className="list-end">End of list</p>}
             </div>
             <p className="panel-foot">
               A transaction hash alone does not establish impact. Review the on-chain evidence and
@@ -1348,15 +1909,9 @@ export default function App() {
                 <h2>My Stellar activity</h2>
                 <p>Your activity is loaded from the selected public Horizon network.</p>
               </div>
-              <div className={`stream-status ${activityStream}`}>
+              <div className={`stream-status ${activityStream}`} role="status" aria-live="polite">
                 <span className="live-dot" />
-                {activityStream === 'live'
-                  ? 'Live stream'
-                  : activityStream === 'polling'
-                    ? 'Polling fallback'
-                    : activityStream === 'connecting'
-                      ? 'Connecting'
-                      : 'Offline'}
+                {streamStatusLabel(activityStream)}
               </div>
             </div>
             <div className="activity-stats">
@@ -1406,6 +1961,11 @@ export default function App() {
                   onChange={(event) => setActivityTo(event.target.value)}
                 />
               </label>
+              {activityRangeInvalid && (
+                <p className="alert error" role="alert">
+                  Invalid range: "From" must be on or before "To".
+                </p>
+              )}
               <button
                 className="button secondary compact"
                 onClick={() => void loadActivity(session.address, network)}
@@ -1435,7 +1995,7 @@ export default function App() {
                       <tr key={item.id}>
                         <td>{item.type}</td>
                         <td>
-                          {item.amount} {item.asset}
+                          {formatAmount(item.amount)} {item.asset}
                         </td>
                         <td>{item.counterparty}</td>
                         <td>{item.date ? new Date(item.date).toLocaleString() : '—'}</td>
@@ -1475,6 +2035,17 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+            {activityHasMore && (
+              <div className="activity-pagination">
+                <button
+                  className="button secondary"
+                  disabled={activityPageLoading || activityLoading}
+                  onClick={() => void loadActivity(session.address, network, 'older')}
+                >
+                  {activityPageLoading ? 'Loading older activity…' : 'Load older activity'}
+                </button>
+              </div>
+            )}
             {!activityLoading && !filteredActivity.length && (
               <div className="empty-state">
                 <Activity size={22} />
@@ -1521,7 +2092,7 @@ export default function App() {
                         <td>{record.recipient}</td>
                         <td>{record.purpose}</td>
                         <td>
-                          {record.amount} {record.asset}
+                          {formatAmount(record.amount)} {record.asset}
                         </td>
                         <td>{record.date}</td>
                         <td>
@@ -1531,7 +2102,11 @@ export default function App() {
                           </span>
                         </td>
                         <td>
-                          <button className="text-button" onClick={() => setSelected(record)}>
+                          <button
+                            className="text-button"
+                            data-record-id={record.id}
+                            onClick={() => setSelected(record)}
+                          >
                             View <ArrowUpRight size={13} />
                           </button>
                         </td>
@@ -1556,19 +2131,22 @@ export default function App() {
               <div>
                 <p className="eyebrow">ADMINISTRATION</p>
                 <h2>Roles and audit history</h2>
-                <p>Role changes and record actions are enforced and recorded by the backend.</p>
+                <p>
+                  Role assignments, organization memberships and record actions are enforced and
+                  recorded by the backend.
+                </p>
               </div>
             </div>
             <div className="summary-grid">
               <article>
                 <span>Explicit role assignments</span>
                 <b>{roles.length}</b>
-                <small>Cursor-paginated assignments</small>
+                <small>Loaded so far</small>
               </article>
               <article>
                 <span>Recent audit events</span>
                 <b>{audit.length}</b>
-                <small>Cursor-paginated audit history</small>
+                <small>Loaded so far</small>
               </article>
               <article>
                 <span>Connected as</span>
@@ -1616,6 +2194,48 @@ export default function App() {
                 Assign role
               </button>
             </form>
+            <form
+              className="role-form membership-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveOrganizationMembership();
+              }}
+            >
+              <label>
+                Member wallet
+                <input
+                  value={memberAddress}
+                  onChange={(event) => setMemberAddress(event.target.value)}
+                  placeholder="G…"
+                  required
+                />
+              </label>
+              <label>
+                Organization
+                <select
+                  value={membershipOrganization}
+                  onChange={(event) => setMembershipOrganization(event.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    Choose an organization
+                  </option>
+                  {authorizedOrganizations.map((organization) => (
+                    <option key={organization.walletAddress} value={organization.walletAddress}>
+                      {organization.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="button primary"
+                type="submit"
+                disabled={!authorizedOrganizations.length}
+              >
+                <Plus size={14} />
+                Grant membership
+              </button>
+            </form>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -1638,6 +2258,61 @@ export default function App() {
                         <button
                           className="text-button danger-text"
                           onClick={() => void removeRole(item.address)}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="list-pager">
+              {rolesHasMore ? (
+                <button
+                  className="button secondary compact load-more"
+                  disabled={rolesLoading}
+                  onClick={() => void loadRoles({ append: true })}
+                >
+                  {rolesLoading ? 'Loading…' : 'Load more'}
+                </button>
+              ) : (
+                roles.length > 0 && <p className="list-end">End of list</p>
+              )}
+              {error && roles.length > 0 && (
+                <button
+                  className="button secondary compact pagination-retry"
+                  disabled={rolesLoading}
+                  onClick={() => void loadRoles({ append: rolesCursor !== null })}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ORGANIZATION</th>
+                    <th>MEMBER WALLET</th>
+                    <th>GRANTED</th>
+                    <th>ACTION</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {organizationMemberships.map((membership) => (
+                    <tr key={`${membership.organizationWallet}:${membership.memberWallet}`}>
+                      <td>{membership.organizationName}</td>
+                      <td>{short(membership.memberWallet)}</td>
+                      <td>
+                        {membership.createdAt
+                          ? new Date(membership.createdAt).toLocaleString()
+                          : '—'}
+                      </td>
+                      <td>
+                        <button
+                          className="text-button danger-text"
+                          onClick={() => void removeOrganizationMembership(membership)}
                         >
                           Remove
                         </button>
@@ -1692,13 +2367,35 @@ export default function App() {
                 </tbody>
               </table>
             </div>
-            {!filteredAudit.length && (
+            {!filteredAudit.length && !auditLoading && (
               <div className="empty-state">
                 <FileClock size={22} />
                 <b>No audit events found</b>
                 <p>Audit events will appear here as users interact with AidTrace.</p>
               </div>
             )}
+            <div className="list-pager">
+              {auditHasMore ? (
+                <button
+                  className="button secondary compact load-more"
+                  disabled={auditLoading}
+                  onClick={() => void loadAudit({ append: true })}
+                >
+                  {auditLoading ? 'Loading…' : 'Load more'}
+                </button>
+              ) : (
+                filteredAudit.length > 0 && <p className="list-end">End of list</p>
+              )}
+              {error && filteredAudit.length > 0 && (
+                <button
+                  className="button secondary compact pagination-retry"
+                  disabled={auditLoading}
+                  onClick={() => void loadAudit({ append: auditCursor !== null })}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
           </section>
         )}
 
@@ -1745,16 +2442,27 @@ export default function App() {
       {showForm && (
         <div
           className="backdrop"
-          role="presentation"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="record-form-heading"
+          ref={formDialogRef}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowForm(false);
+            if (event.target === event.currentTarget) {
+              // Stop the mousedown default action from moving the restored focus to <body>.
+              event.preventDefault();
+              closeForm();
+            }
           }}
         >
-          <form className="form modal-large" onSubmit={saveRecord}>
+          <form
+            className="form modal-large"
+            onSubmit={saveRecord}
+            onInvalidCapture={handleRecordFormInvalid}
+          >
             <div className="modal-head">
               <div>
                 <p className="eyebrow">PUBLISH AID RECORD</p>
-                <h2>New disbursement</h2>
+                <h2 id="record-form-heading">New disbursement</h2>
                 <p className="muted">
                   Beneficiary details, notes and transaction links are pseudonymous on the public
                   ledger by default.
@@ -1764,7 +2472,7 @@ export default function App() {
                 className="icon-button"
                 type="button"
                 aria-label="Close form"
-                onClick={() => setShowForm(false)}
+                onClick={closeForm}
               >
                 <X size={17} />
               </button>
@@ -1773,53 +2481,125 @@ export default function App() {
               <label>
                 Recipient name
                 <input
+                  id="record-recipient"
+                  ref={(element) => {
+                    recordFieldRefs.current.recipient = element;
+                  }}
                   value={form.recipient}
-                  onChange={(event) => setForm({ ...form, recipient: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, recipient: event.target.value });
+                    clearRecordFieldError('recipient');
+                  }}
                   required
                   maxLength={160}
+                  data-validation-field="recipient"
+                  aria-invalid={recordFieldError?.field === 'recipient' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'recipient' ? 'record-recipient-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'recipient' && (
+                  <span className="field-error" id="record-recipient-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Beneficiary Stellar address
                 <input
+                  id="record-recipient-address"
+                  ref={(element) => {
+                    recordFieldRefs.current.recipientAddress = element;
+                  }}
                   value={form.recipientAddress}
-                  onChange={(event) => setForm({ ...form, recipientAddress: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, recipientAddress: event.target.value });
+                    clearRecordFieldError('recipientAddress');
+                  }}
                   required
                   maxLength={56}
                   placeholder="G…"
+                  data-validation-field="recipientAddress"
+                  aria-invalid={recordFieldError?.field === 'recipientAddress' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'recipientAddress'
+                      ? 'record-recipient-address-error'
+                      : undefined
+                  }
                 />
+                {recordFieldError?.field === 'recipientAddress' && (
+                  <span className="field-error" id="record-recipient-address-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Purpose
                 <input
+                  id="record-purpose"
+                  ref={(element) => {
+                    recordFieldRefs.current.purpose = element;
+                  }}
                   value={form.purpose}
-                  onChange={(event) => setForm({ ...form, purpose: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, purpose: event.target.value });
+                    clearRecordFieldError('purpose');
+                  }}
                   required
                   maxLength={240}
+                  data-validation-field="purpose"
+                  aria-invalid={recordFieldError?.field === 'purpose' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'purpose' ? 'record-purpose-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'purpose' && (
+                  <span className="field-error" id="record-purpose-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Amount
                 <input
+                  id="record-amount"
+                  ref={(element) => {
+                    recordFieldRefs.current.amount = element;
+                  }}
                   type="number"
                   min="0.0000001"
                   step="0.0000001"
                   value={form.amount}
-                  onChange={(event) => setForm({ ...form, amount: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, amount: event.target.value });
+                    clearRecordFieldError('amount');
+                  }}
                   required
+                  data-validation-field="amount"
+                  aria-invalid={recordFieldError?.field === 'amount' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'amount' ? 'record-amount-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'amount' && (
+                  <span className="field-error" id="record-amount-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Asset
                 <select
                   value={form.asset === 'XLM' || form.asset === 'USDC' ? form.asset : 'other'}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setForm({
                       ...form,
                       asset: event.target.value === 'other' ? '' : event.target.value,
                       assetIssuer: event.target.value === 'XLM' ? '' : form.assetIssuer,
-                    })
-                  }
+                    });
+                    clearRecordFieldError('assetCode');
+                    clearRecordFieldError('assetIssuer');
+                  }}
                 >
                   <option value="XLM">XLM</option>
                   <option value="USDC">USDC</option>
@@ -1830,24 +2610,61 @@ export default function App() {
                 <label>
                   Asset code
                   <input
+                    id="record-asset-code"
+                    ref={(element) => {
+                      assetCodeInputRef.current = element;
+                      recordFieldRefs.current.assetCode = element;
+                    }}
                     value={form.asset === 'USDC' ? 'USDC' : form.asset}
-                    onChange={(event) =>
-                      setForm({ ...form, asset: event.target.value.toUpperCase() })
-                    }
+                    onChange={(event) => {
+                      setForm({ ...form, asset: event.target.value.toUpperCase() });
+                      clearRecordFieldError('assetCode');
+                    }}
                     required
                     maxLength={12}
+                    data-validation-field="assetCode"
+                    aria-invalid={recordFieldError?.field === 'assetCode' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'assetCode'
+                        ? 'record-asset-code-error'
+                        : undefined
+                    }
                   />
+                  {recordFieldError?.field === 'assetCode' && (
+                    <span className="field-error" id="record-asset-code-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
                 </label>
               )}
               {form.asset !== 'XLM' && (
                 <label>
                   Asset issuer
                   <input
+                    id="record-asset-issuer"
+                    ref={(element) => {
+                      recordFieldRefs.current.assetIssuer = element;
+                    }}
                     value={form.assetIssuer}
-                    onChange={(event) => setForm({ ...form, assetIssuer: event.target.value })}
+                    onChange={(event) => {
+                      setForm({ ...form, assetIssuer: event.target.value });
+                      clearRecordFieldError('assetIssuer');
+                    }}
                     required
                     placeholder="G…"
+                    data-validation-field="assetIssuer"
+                    aria-invalid={recordFieldError?.field === 'assetIssuer' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'assetIssuer'
+                        ? 'record-asset-issuer-error'
+                        : undefined
+                    }
                   />
+                  {recordFieldError?.field === 'assetIssuer' && (
+                    <span className="field-error" id="record-asset-issuer-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
                 </label>
               )}
               <label>
@@ -1863,20 +2680,53 @@ export default function App() {
               <label>
                 Disbursement date
                 <input
+                  id="record-date"
+                  ref={(element) => {
+                    recordFieldRefs.current.date = element;
+                  }}
                   type="date"
                   value={form.date}
-                  onChange={(event) => setForm({ ...form, date: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, date: event.target.value });
+                    clearRecordFieldError('date');
+                  }}
                   required
+                  data-validation-field="date"
+                  aria-invalid={recordFieldError?.field === 'date' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'date' ? 'record-date-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'date' && (
+                  <span className="field-error" id="record-date-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Stellar transaction hash (optional)
                 <input
+                  id="record-tx-hash"
+                  ref={(element) => {
+                    recordFieldRefs.current.txHash = element;
+                  }}
                   value={form.txHash}
-                  onChange={(event) => setForm({ ...form, txHash: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, txHash: event.target.value });
+                    clearRecordFieldError('txHash');
+                  }}
                   maxLength={64}
                   placeholder="64 hexadecimal characters"
+                  aria-invalid={recordFieldError?.field === 'txHash' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'txHash' ? 'record-tx-hash-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'txHash' && (
+                  <span className="field-error" id="record-tx-hash-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label className="full">
                 Note
@@ -1902,7 +2752,7 @@ export default function App() {
               asset can be verified on-chain.
             </p>
             <div className="form-actions">
-              <button className="button secondary" type="button" onClick={() => setShowForm(false)}>
+              <button className="button secondary" type="button" onClick={closeForm}>
                 Cancel
               </button>
               <button className="button primary" disabled={busy} type="submit">
@@ -1920,8 +2770,8 @@ export default function App() {
           role="presentation"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
-              setSelected(null);
-              setRecordConflictId(null);
+              event.preventDefault();
+              closeDetail();
             }
           }}
         >
@@ -1930,6 +2780,8 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="record-heading"
+            ref={detailDialogRef}
+            tabIndex={-1}
           >
             <div className="modal-head">
               <div>
@@ -1937,14 +2789,7 @@ export default function App() {
                 <h2 id="record-heading">{selected.recipient}</h2>
                 <p className="muted">{selected.purpose}</p>
               </div>
-              <button
-                className="icon-button"
-                aria-label="Close details"
-                onClick={() => {
-                  setSelected(null);
-                  setRecordConflictId(null);
-                }}
-              >
+              <button className="icon-button" aria-label="Close details" onClick={closeDetail}>
                 <X size={17} />
               </button>
             </div>
@@ -1967,7 +2812,7 @@ export default function App() {
               <div>
                 <dt>Amount</dt>
                 <dd>
-                  {selected.amount} {selected.asset}
+                  {formatAmount(selected.amount)} {selected.asset}
                   {selected.assetIssuer ? ` · issuer ${short(selected.assetIssuer)}` : ''}
                 </dd>
               </div>
@@ -2028,6 +2873,14 @@ export default function App() {
                   <dd>{selected.verification.reason}</dd>
                 </div>
               )}
+              {selected.verification?.memo && selected.verification.memoType && (
+                <div>
+                  <dt>Memo</dt>
+                  <dd>
+                    {selected.verification.memoType}: {selected.verification.memo}
+                  </dd>
+                </div>
+              )}
               {selected.voidReason && (
                 <div>
                   <dt>Void reason</dt>
@@ -2084,7 +2937,7 @@ export default function App() {
             </div>
             {session &&
               canManageRecords &&
-              (session.role === 'admin' || selected.organization === session.address) &&
+              (session.role === 'admin' || session.activeOrganization === selected.organization) &&
               !selected.voidedAt && (
                 <form className="inline-edit" onSubmit={editRecord}>
                   <h3>Edit record</h3>
@@ -2148,12 +3001,33 @@ export default function App() {
                 <label>
                   Reason for voiding
                   <textarea
+                    id="void-reason"
+                    ref={voidReasonInputRef}
                     value={voidReason}
-                    onChange={(event) => setVoidReason(event.target.value)}
+                    onChange={(event) => {
+                      setVoidReason(event.target.value);
+                      setVoidReasonError('');
+                    }}
+                    onInvalid={(event) => {
+                      event.preventDefault();
+                      setError('');
+                      setVoidReasonError(
+                        'Provide a reason of at least five characters before voiding this record.',
+                      );
+                      event.currentTarget.focus();
+                    }}
+                    required
                     minLength={5}
                     maxLength={500}
                     rows={2}
+                    aria-invalid={voidReasonError ? true : undefined}
+                    aria-describedby={voidReasonError ? 'void-reason-error' : undefined}
                   />
+                  {voidReasonError && (
+                    <span className="field-error" id="void-reason-error">
+                      {voidReasonError}
+                    </span>
+                  )}
                 </label>
                 <button className="button danger compact" type="submit">
                   Confirm void

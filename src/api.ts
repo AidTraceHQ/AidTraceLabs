@@ -12,6 +12,13 @@ export class ApiError extends Error {
   readonly status: number;
 }
 
+export class ApiTimeoutError extends Error {
+  constructor(method: string, path: string, timeoutMs: number) {
+    super(method + ' ' + path + ' timed out after ' + timeoutMs + 'ms. Please try again.');
+    this.name = 'ApiTimeoutError';
+  }
+}
+
 type CollectionKey = 'records' | 'roles' | 'entries';
 export type PageEnvelope = {
   hasMore?: boolean;
@@ -29,6 +36,9 @@ export type PageEnvelope = {
 
 const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim() || '';
 
+/** Default deadline for a single API request, in milliseconds. */
+export const DEFAULT_API_TIMEOUT_MS = 15000;
+
 export function resolveApiUrl(
   path: string,
   base = configuredBase,
@@ -39,46 +49,77 @@ export function resolveApiUrl(
   return new URL(path, normalizedBase || origin).toString();
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<ApiResponse<T>> {
+interface RequestOptions {
+  timeoutMs?: number;
+}
+
+function createDeadline(timeoutMs: number): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return { signal: controller.signal, dispose: () => clearTimeout(timer) };
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<ApiResponse<T>> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
   const headers = new Headers({ Accept: 'application/json' });
+  const deadline = createDeadline(timeoutMs);
   const init: RequestInit = {
     method,
     headers,
     credentials: 'include',
     cache: 'no-store',
+    signal: deadline.signal,
   };
   if (body !== undefined) {
     headers.set('Content-Type', 'application/json');
     init.body = JSON.stringify(body);
   }
-  let response: Response;
   try {
-    response = await fetch(resolveApiUrl(path), init);
-  } catch (error) {
-    const detail = error instanceof Error ? ': ' + error.message : '';
-    const requestError = new Error(method + ' ' + path + ' failed' + detail);
-    Object.defineProperty(requestError, 'cause', { value: error });
-    throw requestError;
+    let response: Response;
+    try {
+      response = await fetch(resolveApiUrl(path), init);
+    } catch (error) {
+      if (deadline.signal.aborted) {
+        throw new ApiTimeoutError(method, path, timeoutMs);
+      }
+      const detail = error instanceof Error ? ': ' + error.message : '';
+      const requestError = new Error(method + ' ' + path + ' failed' + detail);
+      Object.defineProperty(requestError, 'cause', { value: error });
+      throw requestError;
+    }
+    const failurePrefix = method + ' ' + path + ' failed (' + response.status + ')';
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      if (deadline.signal.aborted) {
+        throw new ApiTimeoutError(method, path, timeoutMs);
+      }
+      throw new Error(
+        response.ok
+          ? method + ' ' + path + ' returned an invalid response.'
+          : failurePrefix + ': the API returned an invalid response.',
+      );
+    }
+    if (!response.ok) {
+      const message =
+        data !== null &&
+        typeof data === 'object' &&
+        'error' in data &&
+        typeof data.error === 'string'
+          ? data.error
+          : 'request was rejected.';
+      throw new ApiError(method, path, response.status, message);
+    }
+    return { data: data as T };
+  } finally {
+    deadline.dispose();
   }
-  const failurePrefix = method + ' ' + path + ' failed (' + response.status + ')';
-  let data: unknown;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error(
-      response.ok
-        ? method + ' ' + path + ' returned an invalid response.'
-        : failurePrefix + ': the API returned an invalid response.',
-    );
-  }
-  if (!response.ok) {
-    const message =
-      data !== null && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
-        ? data.error
-        : 'request was rejected.';
-    throw new ApiError(method, path, response.status, message);
-  }
-  return { data: data as T };
 }
 
 async function getAllPages<TItem>(
@@ -119,10 +160,53 @@ async function getAllPages<TItem>(
   return { data: { ...finalPage, [collection]: combined } };
 }
 
+async function getPage<TItem>(
+  path: string,
+  collection: CollectionKey,
+  options: { limit?: number; cursor?: string | null; seenCursors?: Set<string> } = {},
+): Promise<ApiResponse<PageEnvelope & Partial<Record<CollectionKey, TItem[]>>>> {
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set('limit', String(options.limit ?? 20));
+  if (options.cursor) url.searchParams.set('cursor', options.cursor);
+  else url.searchParams.delete('cursor');
+
+  const response = await request<PageEnvelope & Partial<Record<CollectionKey, TItem[]>>>(
+    'GET',
+    url.pathname + url.search,
+  );
+  const page = response.data;
+  const items = page[collection];
+  if (!Array.isArray(items)) {
+    throw new Error('The API response is missing its ' + collection + ' collection.');
+  }
+  // Treat the cursor as an opaque string. Do not base64-decode or parse it in the UI.
+  const cursor = typeof page.nextCursor === 'string' ? page.nextCursor : null;
+  if (page.hasMore === true && !cursor) {
+    throw new Error('The API returned an incomplete pagination cursor.');
+  }
+  if (cursor && options.seenCursors?.has(cursor)) {
+    throw new Error('The API returned a repeated pagination cursor.');
+  }
+  if (cursor && options.seenCursors) options.seenCursors.add(cursor);
+  return { data: page };
+}
+
+/** Reset a ledger cursor stack to the first page (no cursor). */
+export function resetCursorStack(): Array<string | null> {
+  return [null];
+}
+
 export const api = {
-  get: <T>(path: string) => request<T>('GET', path),
+  get: <T>(path: string, options?: RequestOptions) => request<T>('GET', path, undefined, options),
+  getRecord: <T>(id: string, options?: RequestOptions) =>
+    request<{ record: T }>('GET', '/api/records/' + encodeURIComponent(id), undefined, options),
   getAllPages,
-  post: <T = unknown>(path: string, body?: unknown) => request<T>('POST', path, body),
-  put: <T = unknown>(path: string, body?: unknown) => request<T>('PUT', path, body),
-  delete: <T = unknown>(path: string, body?: unknown) => request<T>('DELETE', path, body),
+  getPage,
+  // Writes are never retried automatically; a timed-out write surfaces ApiTimeoutError.
+  post: <T = unknown>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('POST', path, body, options),
+  put: <T = unknown>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('PUT', path, body, options),
+  delete: <T = unknown>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('DELETE', path, body, options),
 };
