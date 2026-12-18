@@ -2,25 +2,32 @@
 
 All API responses are configured with `Cache-Control: no-store`. Error responses use `{ "error": "..." }` (per-IP rate-limit responses also include `"code": "rate_limit_exceeded"`). Protected writes require an allowed `Origin`, an authenticated session, and a valid CSRF token unless noted. List routes use bounded cursor pagination.
 
-| Method and path                    | Access                                        | Purpose                                                         |
-| ---------------------------------- | --------------------------------------------- | --------------------------------------------------------------- |
-| `GET /api/_healthcheck`            | Public                                        | Process liveness; does not check database readiness.            |
-| `POST /api/auth/challenge`         | Public, allowed Origin                        | Create a short-lived wallet challenge.                          |
-| `POST /api/auth/verify`            | Public, allowed Origin                        | Verify wallet signature and set session cookie.                 |
-| `GET /api/me`                      | Optional session                              | Return current session or `null`.                               |
-| `POST /api/auth/logout`            | Optional session, Origin; CSRF when signed in | Revoke current session and clear cookie.                        |
-| `POST /api/auth/logout-everywhere` | Authenticated, CSRF                           | Revoke every session for the wallet.                            |
-| `GET /api/transparency`            | Public; optional session changes projection   | Filter and page public records and summary/facets.              |
-| `GET /api/records/:id`             | Public; optional session changes projection   | Return one record with the same privacy projection as the list. |
-| `GET /api/beneficiary`             | Beneficiary or admin                          | Return records scoped to the session wallet and filters.        |
-| `POST /api/records`                | Organization or admin, CSRF                   | Create a record and begin verification when a hash is supplied. |
-| `PUT /api/records/:id`             | Owning organization or admin, CSRF            | Edit an allowed record.                                         |
-| `POST /api/records/:id/void`       | Owning organization or admin, CSRF            | Void a record with a reason; does not delete it.                |
-| `POST /api/records/:id/verify`     | Authenticated, CSRF                           | Request a verification check.                                   |
-| `GET /api/admin/roles`             | Admin                                         | Filter and page role assignments.                               |
-| `POST /api/admin/roles`            | Admin, CSRF                                   | Assign a role.                                                  |
-| `DELETE /api/admin/roles/:address` | Admin, CSRF                                   | Remove a role assignment.                                       |
-| `GET /api/audit`                   | Admin                                         | Filter and page audit events.                                   |
+| Method and path                                                    | Access                                        | Purpose                                                                                              |
+| ------------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `GET /api/_healthcheck`                                            | Public                                        | Process liveness; does not check database readiness.                                                 |
+| `POST /api/auth/challenge`                                         | Public, allowed Origin                        | Create a short-lived wallet challenge.                                                               |
+| `POST /api/auth/verify`                                            | Public, allowed Origin                        | Verify wallet signature and set session cookie.                                                      |
+| `GET /api/me`                                                      | Optional session                              | Return current session, including its effective active organization, or `null`.                      |
+| `POST /api/auth/logout`                                            | Optional session, Origin; CSRF when signed in | Revoke current session and clear cookie.                                                             |
+| `POST /api/auth/logout-everywhere`                                 | Authenticated, CSRF                           | Revoke every session for the wallet.                                                                 |
+| `GET /api/organizations`                                           | Authenticated                                 | List organizations available to the wallet and its active selection.                                 |
+| `POST /api/organizations/active`                                   | Authenticated, CSRF                           | Select an authorized organization for this session.                                                  |
+| `GET /api/transparency`                                            | Public; optional session changes projection   | Filter and page public records and summary/facets.                                                   |
+| `GET /api/records/:id`                                             | Public; optional session changes projection   | Return one record with the same privacy projection as the list.                                      |
+| `GET /api/beneficiary`                                             | Beneficiary or admin                          | Return records scoped to the session wallet and filters.                                             |
+| `POST /api/records`                                                | Active organization member or admin, CSRF     | Create a record in the session's active organization and begin verification when a hash is supplied. |
+| `PUT /api/records/:id`                                             | Owning organization or admin, CSRF            | Edit an allowed record.                                                                              |
+| `POST /api/records/:id/void`                                       | Owning organization or admin, CSRF            | Void a record with a reason; does not delete it.                                                     |
+| `POST /api/records/:id/verify`                                     | Authenticated, CSRF                           | Request a verification check.                                                                        |
+| `GET /api/admin/roles`                                             | Admin                                         | Filter and page role assignments.                                                                    |
+| `POST /api/admin/roles`                                            | Admin, CSRF                                   | Assign a role.                                                                                       |
+| `DELETE /api/admin/roles/:address`                                 | Admin, CSRF                                   | Remove a role assignment.                                                                            |
+| `GET /api/admin/organization-memberships`                          | Admin                                         | List organization memberships.                                                                       |
+| `POST /api/admin/organization-memberships`                         | Admin, CSRF                                   | Grant a wallet membership in an organization.                                                        |
+| `DELETE /api/admin/organization-memberships/:organization/:member` | Admin, CSRF                                   | Revoke a wallet's organization membership.                                                           |
+| `GET /api/audit`                                                   | Admin                                         | Filter and page audit events.                                                                        |
+
+Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
 
 The two public read-only routes, `GET /api/transparency` and `GET /api/records/:id`, are documented in detail in [Public API](public-api.md), including the public field allowlist, pagination, and status codes.
 

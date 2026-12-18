@@ -109,6 +109,8 @@ export function installFakeStorage(): FakeStorage {
         address: s.wallet_address,
         network: s.network,
         role: roles.get(s.wallet_address as string) ?? null,
+        active_organization_wallet:
+          roles.get(s.wallet_address as string) === 'organization' ? s.wallet_address : null,
         csrf_token_hash: s.csrf_token_hash,
         expires_at: s.expires_at,
         last_seen_at: new Date(),

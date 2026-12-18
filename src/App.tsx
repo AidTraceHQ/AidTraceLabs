@@ -18,6 +18,10 @@ import { formatAmount } from './amount';
 import { createToastScheduler } from './toast';
 import { streamStatusLabel, verificationAnnouncement } from './live-region';
 import {
+  OrganizationSwitcher,
+  type OrganizationOption,
+} from './organizations/OrganizationSwitcher';
+import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
   parseHorizonActivityPage,
@@ -73,8 +77,16 @@ type Session = {
   address: string;
   network: Network;
   role: Role;
+  activeOrganization: string | null;
   expiresAt: string;
   csrfToken: string;
+};
+type OrganizationMembership = {
+  organizationWallet: string;
+  organizationName: string;
+  memberWallet: string;
+  grantedBy: string;
+  createdAt?: string;
 };
 type AidRecord = {
   id: string;
@@ -275,6 +287,12 @@ export default function App() {
   );
   const [records, setRecords] = useState<AidRecord[]>([]);
   const [organizationOptions, setOrganizationOptions] = useState<string[]>([]);
+  const [authorizedOrganizations, setAuthorizedOrganizations] = useState<OrganizationOption[]>([]);
+  const [organizationLoading, setOrganizationLoading] = useState(false);
+  const [organizationError, setOrganizationError] = useState('');
+  const [organizationMemberships, setOrganizationMemberships] = useState<OrganizationMembership[]>(
+    [],
+  );
   const [assetOptions, setAssetOptions] = useState<string[]>([]);
   const [ledgerTotals, setLedgerTotals] = useState<LedgerTotal[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
@@ -372,6 +390,8 @@ export default function App() {
   );
   const [roleAddress, setRoleAddress] = useState('');
   const [roleValue, setRoleValue] = useState<Role>('organization');
+  const [memberAddress, setMemberAddress] = useState('');
+  const [membershipOrganization, setMembershipOrganization] = useState('');
   const [auditAction, setAuditAction] = useState('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [voidReason, setVoidReason] = useState('');
@@ -596,6 +616,57 @@ export default function App() {
       setError(messageOf(e));
     }
   }, []);
+  const sessionAddress = session?.address;
+  useEffect(() => {
+    if (!sessionAddress) {
+      setAuthorizedOrganizations([]);
+      setOrganizationMemberships([]);
+      setOrganizationError('');
+      setOrganizationLoading(false);
+      return;
+    }
+    let active = true;
+    setOrganizationLoading(true);
+    void api
+      .get<{ organizations: OrganizationOption[]; activeOrganization: string | null }>(
+        '/api/organizations',
+      )
+      .then((result) => {
+        if (!active) return;
+        setAuthorizedOrganizations(result.data.organizations);
+        setSession((current) =>
+          current?.address === sessionAddress &&
+          current.activeOrganization !== result.data.activeOrganization
+            ? { ...current, activeOrganization: result.data.activeOrganization }
+            : current,
+        );
+        setMembershipOrganization((current) =>
+          result.data.organizations.some((organization) => organization.walletAddress === current)
+            ? current
+            : result.data.organizations[0]?.walletAddress || '',
+        );
+      })
+      .catch((cause: unknown) => {
+        if (active) setOrganizationError(messageOf(cause));
+      })
+      .finally(() => {
+        if (active) setOrganizationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionAddress]);
+  const loadOrganizationMemberships = useCallback(async () => {
+    if (session?.role !== 'admin') return;
+    try {
+      const result = await api.get<{ memberships: OrganizationMembership[] }>(
+        '/api/admin/organization-memberships',
+      );
+      setOrganizationMemberships(result.data.memberships);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }, [session?.role]);
   const loadRoles = useCallback(async (options: { append?: boolean } = {}) => {
     if (rolesRequestInFlight.current) return;
     rolesRequestInFlight.current = true;
@@ -644,6 +715,9 @@ export default function App() {
   useEffect(() => {
     if (session?.role === 'admin') void loadAudit();
   }, [session, loadAudit]);
+  useEffect(() => {
+    if (session?.role === 'admin') void loadOrganizationMemberships();
+  }, [session, loadOrganizationMemberships]);
   useEffect(() => {
     if (page === 'beneficiary' && session) void loadBeneficiaryRecords();
   }, [page, session, loadBeneficiaryRecords]);
@@ -953,6 +1027,35 @@ export default function App() {
       setBusy(false);
     }
   }
+  async function selectOrganization(organizationWallet: string) {
+    if (!session) return;
+    if (organizationWallet === session.activeOrganization) return;
+    setOrganizationLoading(true);
+    setOrganizationError('');
+    try {
+      const result = await api.post<{ activeOrganization: string | null }>(
+        '/api/organizations/active',
+        {
+          csrfToken: session.csrfToken,
+          organizationWallet,
+        },
+      );
+      if (result.data.activeOrganization !== organizationWallet) {
+        throw new Error('The active organization could not be confirmed. Try again.');
+      }
+      setSession((current) =>
+        current ? { ...current, activeOrganization: result.data.activeOrganization } : current,
+      );
+      setRecords([]);
+      setSelected(null);
+      setRecordConflictId(null);
+      await loadTransparency();
+    } catch (cause) {
+      setOrganizationError(messageOf(cause));
+    } finally {
+      setOrganizationLoading(false);
+    }
+  }
   async function disconnect(everywhere = false) {
     try {
       await api.post(everywhere ? '/api/auth/logout-everywhere' : '/api/auth/logout', {
@@ -1159,6 +1262,45 @@ export default function App() {
       setError(messageOf(e));
     }
   }
+  async function saveOrganizationMembership() {
+    if (!session) return;
+    try {
+      await api.post('/api/admin/organization-memberships', {
+        csrfToken: session.csrfToken,
+        organizationWallet: membershipOrganization,
+        memberWallet: memberAddress.trim(),
+      });
+      setMemberAddress('');
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership updated and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
+  async function removeOrganizationMembership(membership: OrganizationMembership) {
+    if (
+      !session ||
+      !window.confirm(
+        'Remove ' + short(membership.memberWallet) + ' from ' + membership.organizationName + '?',
+      )
+    )
+      return;
+    try {
+      await api.delete(
+        '/api/admin/organization-memberships/' +
+          encodeURIComponent(membership.organizationWallet) +
+          '/' +
+          encodeURIComponent(membership.memberWallet),
+        { csrfToken: session.csrfToken },
+      );
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership removed and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
 
   const filteredAid = useMemo(() => {
     const rows = records.filter(
@@ -1242,12 +1384,12 @@ export default function App() {
   const otherStatusTotals = ledgerTotals
     .filter((total) => total.status !== 'verified')
     .map((total) => `${labelStatus(total.status)}: ${formatAmount(total.amount)} ${total.asset}`);
-  const canManageRecords = session?.role === 'organization' || session?.role === 'admin';
+  const canManageRecords = session?.role === 'admin' || Boolean(session?.activeOrganization);
   const canVoidSelected =
     !!selected &&
     !!session &&
     (session.role === 'admin' ||
-      (session.role === 'organization' && selected.organization === session.address));
+      (session.activeOrganization === selected.organization && !!session.activeOrganization));
   const selectedDifferences = selected?.verification?.differences || [];
   const selectedMismatchDetails = selected ? mismatchDetails(selected) : [];
   const environment = describeNetworkEnvironment(network);
@@ -1374,6 +1516,16 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {session && (
+        <OrganizationSwitcher
+          organizations={authorizedOrganizations}
+          activeOrganization={session.activeOrganization}
+          loading={organizationLoading}
+          error={organizationError}
+          onSelect={(organizationWallet) => void selectOrganization(organizationWallet)}
+        />
+      )}
 
       <div className={`network-banner ${network}`} role="status" aria-live="polite">
         {environment.isTestnet ? (
@@ -1979,7 +2131,10 @@ export default function App() {
               <div>
                 <p className="eyebrow">ADMINISTRATION</p>
                 <h2>Roles and audit history</h2>
-                <p>Role changes and record actions are enforced and recorded by the backend.</p>
+                <p>
+                  Role assignments, organization memberships and record actions are enforced and
+                  recorded by the backend.
+                </p>
               </div>
             </div>
             <div className="summary-grid">
@@ -2039,6 +2194,48 @@ export default function App() {
                 Assign role
               </button>
             </form>
+            <form
+              className="role-form membership-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveOrganizationMembership();
+              }}
+            >
+              <label>
+                Member wallet
+                <input
+                  value={memberAddress}
+                  onChange={(event) => setMemberAddress(event.target.value)}
+                  placeholder="G…"
+                  required
+                />
+              </label>
+              <label>
+                Organization
+                <select
+                  value={membershipOrganization}
+                  onChange={(event) => setMembershipOrganization(event.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    Choose an organization
+                  </option>
+                  {authorizedOrganizations.map((organization) => (
+                    <option key={organization.walletAddress} value={organization.walletAddress}>
+                      {organization.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="button primary"
+                type="submit"
+                disabled={!authorizedOrganizations.length}
+              >
+                <Plus size={14} />
+                Grant membership
+              </button>
+            </form>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -2091,6 +2288,39 @@ export default function App() {
                   Retry
                 </button>
               )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ORGANIZATION</th>
+                    <th>MEMBER WALLET</th>
+                    <th>GRANTED</th>
+                    <th>ACTION</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {organizationMemberships.map((membership) => (
+                    <tr key={`${membership.organizationWallet}:${membership.memberWallet}`}>
+                      <td>{membership.organizationName}</td>
+                      <td>{short(membership.memberWallet)}</td>
+                      <td>
+                        {membership.createdAt
+                          ? new Date(membership.createdAt).toLocaleString()
+                          : '—'}
+                      </td>
+                      <td>
+                        <button
+                          className="text-button danger-text"
+                          onClick={() => void removeOrganizationMembership(membership)}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="toolbar">
               <label className="search">
@@ -2707,7 +2937,7 @@ export default function App() {
             </div>
             {session &&
               canManageRecords &&
-              (session.role === 'admin' || selected.organization === session.address) &&
+              (session.role === 'admin' || session.activeOrganization === selected.organization) &&
               !selected.voidedAt && (
                 <form className="inline-edit" onSubmit={editRecord}>
                   <h3>Edit record</h3>
