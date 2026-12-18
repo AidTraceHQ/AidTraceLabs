@@ -7,12 +7,14 @@ import { pool, withTransaction } from './db.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
 import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
+import { referenceClaimedElsewhere } from './payment-references.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
 import { publicReadIpRateLimit } from './rate-limits.js';
 
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
 type Network = 'testnet' | 'mainnet';
-type RecordStatus = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+type RecordStatus =
+  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate' | 'voided';
 type Cursor = { createdAt: string; id: string };
 type AidRecord = {
   id: string;
@@ -85,6 +87,7 @@ const recordStatuses = new Set<RecordStatus>([
   'not-found',
   'unverified',
   'pending',
+  'duplicate',
   'voided',
 ]);
 const roleValues = new Set<Role>(['donor', 'organization', 'beneficiary', 'admin']);
@@ -880,6 +883,19 @@ async function getRecord(id: string): Promise<{ record: AidRecord; consent: bool
   return row ? { record: mapRecord(row), consent: row.recipient_consent } : null;
 }
 
+/**
+ * The (network, tx_hash) constraint rejected a reused reference. The response names the outcome
+ * only: it never identifies the record, organization or details that already hold the reference.
+ */
+function duplicateReference(response: Response) {
+  response.status(409).json({
+    error:
+      'This transaction reference is already recorded for another payment on the selected network.',
+    code: 'duplicate_reference',
+    status: 'duplicate',
+  });
+}
+
 function uniqueViolation(errorValue: unknown): boolean {
   return isObject(errorValue) && errorValue.code === '23505';
 }
@@ -900,15 +916,18 @@ async function recordVerification(
       reason: 'No transaction hash was supplied.',
     };
   }
-  return checkTransaction({
-    network: record.network,
-    txHash: record.txHash,
-    organizationWallet: record.organization,
-    recipientWallet,
-    amountStroops,
-    assetCode,
-    assetIssuer,
-  });
+  return checkTransaction(
+    {
+      network: record.network,
+      txHash: record.txHash,
+      organizationWallet: record.organization,
+      recipientWallet,
+      amountStroops,
+      assetCode,
+      assetIssuer,
+    },
+    { isReferenceClaimedElsewhere: referenceClaimedElsewhere(pool, record.id) },
+  );
 }
 
 async function storeVerification(
@@ -1156,7 +1175,7 @@ router.post('/api/records', noStore, async (request, response) => {
     });
   } catch (writeError) {
     if (uniqueViolation(writeError)) {
-      error(response, 409, 'A record already exists for this network and transaction hash.');
+      duplicateReference(response);
       return;
     }
     throw writeError;
@@ -1329,7 +1348,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
     }
   } catch (writeError) {
     if (uniqueViolation(writeError)) {
-      error(response, 409, 'A record already exists for this network and transaction hash.');
+      duplicateReference(response);
       return;
     }
     throw writeError;
@@ -1675,4 +1694,15 @@ router.get('/api/audit', noStore, async (request, response) => {
   );
 });
 
-export { router as recordsRouter, validateRecord, amountToStroops, stroopsToAmount };
+export {
+  router as recordsRouter,
+  validateRecord,
+  amountToStroops,
+  stroopsToAmount,
+  authorize,
+  getRecord,
+  cachedVerification,
+  storeVerification,
+  writeAudit,
+  type AidRecord,
+};

@@ -9,6 +9,10 @@ import { getSession, verifySep53Signature } from '../server/auth.js';
 import { IDLE_IN_TRANSACTION_TIMEOUT_MS, pool } from '../server/db.js';
 import { checkTransaction, HORIZON_MAX_RESPONSE_BYTES } from '../server/stellar-verification.js';
 
+// No other active record claims the reference; duplicate handling is covered in
+// tests/duplicate-payment-status.test.ts.
+const unclaimed = { isReferenceClaimedElsewhere: async () => false };
+
 const origin = 'http://localhost:5173';
 
 describe('Freighter signed challenge creates a secure session', () => {
@@ -199,7 +203,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         asset_type: 'native',
       },
     ];
-    expect((await checkTransaction(record)).status).toBe('verified');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('verified');
 
     operations = [
       {
@@ -210,7 +214,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         asset_type: 'native',
       },
     ];
-    const wrongSource = await checkTransaction(record);
+    const wrongSource = await checkTransaction(record, unclaimed);
     expect(wrongSource.status).toBe('mismatch');
     expect(wrongSource.differences.join(' ')).toContain('source');
 
@@ -230,7 +234,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         asset_type: 'native',
       },
     ];
-    expect((await checkTransaction(record)).status).toBe('mismatch');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('mismatch');
   });
 
   it('handles strict-send destination fields, missing hashes and not-found transactions', async () => {
@@ -272,14 +276,16 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         });
       }),
     );
-    expect((await checkTransaction(record)).status).toBe('verified');
-    expect((await checkTransaction({ ...record, txHash: '' })).status).toBe('unverified');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('verified');
+    expect((await checkTransaction({ ...record, txHash: '' }, unclaimed)).status).toBe(
+      'unverified',
+    );
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('{}', { status: 404 })),
     );
-    expect((await checkTransaction(record)).status).toBe('not-found');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('not-found');
   });
 
   it('follows Horizon operation cursors and returns pending when the operation budget is exceeded', async () => {
@@ -326,7 +332,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       return new Response(JSON.stringify({ _embedded: { records } }), { status: 200 });
     });
     vi.stubGlobal('fetch', horizonFetch);
-    expect((await checkTransaction(record)).status).toBe('verified');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('verified');
     expect(calls).toBe(2);
 
     calls = 0;
@@ -340,7 +346,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       calls += 1;
       return new Response(JSON.stringify({ _embedded: { records: firstPage } }), { status: 200 });
     });
-    expect((await checkTransaction(record)).status).toBe('pending');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('pending');
     expect(calls).toBe(20);
   });
 
@@ -375,14 +381,14 @@ describe('On-chain verification distinguishes matching and mismatching payments'
     operations = matching;
 
     transaction = { ...base, memo_type: 'text', memo: 'AID-2026-0042' };
-    const text = await checkTransaction(record);
+    const text = await checkTransaction(record, unclaimed);
     expect(text.status).toBe('verified');
     expect(text).toMatchObject({ memo: 'AID-2026-0042', memoType: 'text' });
 
     // uint64 beyond Number.MAX_SAFE_INTEGER must survive exactly as a string.
     const largeId = '18446744073709551615';
     transaction = { ...base, memo_type: 'id', memo: largeId };
-    const id = await checkTransaction(record);
+    const id = await checkTransaction(record, unclaimed);
     expect(id.status).toBe('verified');
     expect(id.memoType).toBe('id');
     expect(id.memo).toBe(largeId);
@@ -390,14 +396,17 @@ describe('On-chain verification distinguishes matching and mismatching payments'
 
     const base64Hash = Buffer.alloc(32, 0xab).toString('base64');
     transaction = { ...base, memo_type: 'hash', memo: base64Hash };
-    expect(await checkTransaction(record)).toMatchObject({
+    expect(await checkTransaction(record, unclaimed)).toMatchObject({
       status: 'verified',
       memo: base64Hash,
       memoType: 'hash',
     });
 
     transaction = { ...base, memo_type: 'return', memo: base64Hash };
-    expect(await checkTransaction(record)).toMatchObject({ memo: base64Hash, memoType: 'return' });
+    expect(await checkTransaction(record, unclaimed)).toMatchObject({
+      memo: base64Hash,
+      memoType: 'return',
+    });
 
     for (const noMemo of [
       { ...base, memo_type: 'none' },
@@ -408,27 +417,27 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       { ...base, memo_type: 'text', memo: '\u0000\u0000' },
     ]) {
       transaction = noMemo;
-      const result = await checkTransaction(record);
+      const result = await checkTransaction(record, unclaimed);
       expect(result.status).toBe('verified');
       expect(result).not.toHaveProperty('memo');
       expect(result).not.toHaveProperty('memoType');
     }
 
     transaction = { ...base, memo_type: 'text', memo: 'x'.repeat(500) };
-    expect((await checkTransaction(record)).memo).toHaveLength(128);
+    expect((await checkTransaction(record, unclaimed)).memo).toHaveLength(128);
 
     // PostgreSQL TEXT rejects NUL, so it is stripped before the memo can reach storage.
     transaction = { ...base, memo_type: 'text', memo: 'AID\u0000-0042' };
-    expect((await checkTransaction(record)).memo).toBe('AID-0042');
+    expect((await checkTransaction(record, unclaimed)).memo).toBe('AID-0042');
 
     operations = [{ ...matching[0], to: Keypair.random().publicKey() }];
     transaction = { ...base, memo_type: 'text', memo: 'AID-2026-0042' };
-    const mismatch = await checkTransaction(record);
+    const mismatch = await checkTransaction(record, unclaimed);
     expect(mismatch.status).toBe('mismatch');
     expect(mismatch).toMatchObject({ memo: 'AID-2026-0042', memoType: 'text' });
 
     transaction = { ...base, successful: false, memo_type: 'text', memo: 'AID-2026-0042' };
-    expect(await checkTransaction(record)).toMatchObject({
+    expect(await checkTransaction(record, unclaimed)).toMatchObject({
       status: 'mismatch',
       memo: 'AID-2026-0042',
       memoType: 'text',
@@ -438,7 +447,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       'fetch',
       vi.fn(async () => new Response('{}', { status: 404 })),
     );
-    const notFound = await checkTransaction(record);
+    const notFound = await checkTransaction(record, unclaimed);
     expect(notFound.status).toBe('not-found');
     expect(notFound).not.toHaveProperty('memo');
   });
@@ -491,7 +500,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         assetIssuer: null,
       };
 
-      const mainnet = await checkTransaction(record);
+      const mainnet = await checkTransaction(record, unclaimed);
       expect(mainnet.status).toBe('verified');
       expect(mainnet.link).toBe('https://stellar.expert/explorer/public/tx/' + txHash);
       expect(requested).toHaveLength(2);
@@ -500,7 +509,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       }
 
       requested.length = 0;
-      const testnet = await checkTransaction({ ...record, network: 'testnet' });
+      const testnet = await checkTransaction({ ...record, network: 'testnet' }, unclaimed);
       expect(testnet.status).toBe('verified');
       expect(testnet.link).toBe('https://stellar.expert/explorer/testnet/tx/' + txHash);
       expect(requested).toHaveLength(2);
@@ -543,7 +552,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       );
     });
     vi.stubGlobal('fetch', oversizedFetch);
-    expect((await checkTransaction(record)).status).toBe('pending');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('pending');
     // The oversized transaction body is abandoned before the operations request is made.
     expect(oversizedFetch).toHaveBeenCalledTimes(1);
 
@@ -560,7 +569,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
             });
       }),
     );
-    expect((await checkTransaction(record)).status).toBe('pending');
+    expect((await checkTransaction(record, unclaimed)).status).toBe('pending');
 
     vi.stubGlobal(
       'fetch',
@@ -589,7 +598,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
         return new Response(JSON.stringify(body), { status: 200 });
       }),
     );
-    expect(await checkTransaction(record)).toMatchObject({
+    expect(await checkTransaction(record, unclaimed)).toMatchObject({
       status: 'verified',
       ledger: 21,
       sourceAccount: organization,

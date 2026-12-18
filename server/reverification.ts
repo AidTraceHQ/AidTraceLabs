@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { pool, withTransaction } from './db.js';
 import { checkTransaction, type AidPayment, type Verification } from './stellar-verification.js';
+import { referenceClaimedElsewhere } from './payment-references.js';
 
 export const REVERIFICATION_STALE_AFTER_HOURS = 24;
 export const MAX_REVERIFICATION_BATCH_SIZE = 50;
@@ -208,7 +209,10 @@ export async function runReverification(options: RunOptions = {}): Promise<Rever
         summary.timedOut = true;
         break;
       }
-      const verification = await checkTransaction(record, { signal });
+      const verification = await checkTransaction(record, {
+        signal,
+        isReferenceClaimedElsewhere: referenceClaimedElsewhere(pool, record.id),
+      });
       if (await saveVerification(record, verification)) {
         summary.processed += 1;
         if (verification.status === 'pending') summary.pending += 1;

@@ -311,7 +311,8 @@ tbody tr:focus-within {
   background: var(--pp-verified-bg);
   color: var(--pp-verified-fg);
 }
-.pp-status--mismatch {
+.pp-status--mismatch,
+.pp-status--duplicate {
   background: var(--pp-mismatch-bg);
   color: var(--pp-mismatch-fg);
 }

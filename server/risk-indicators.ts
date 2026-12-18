@@ -14,7 +14,7 @@
  */
 
 export type RiskRecordStatus =
-  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate' | 'voided';
 
 /** The fields of a disbursement record the rules read. `amountStroops` is a decimal string. */
 export interface RiskRecordInput {

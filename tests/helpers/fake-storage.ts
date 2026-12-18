@@ -11,13 +11,16 @@ export type FakeStorage = {
   statements: string[];
   audit: { action: string; actor: string | null; recordId: string | null }[];
   setRole(wallet: string, role: string): void;
+  voidRecord(id: string): void;
   restore(): void;
 };
 
 const empty: Result = { rows: [], rowCount: 0 };
 const one = (row: Row): Result => ({ rows: [row], rowCount: 1 });
 
-export function installFakeStorage(): FakeStorage {
+// `uniqueNetworkTxHash` mirrors the aid_records (network, tx_hash) constraint; leave it off to
+// model rows that predate it.
+export function installFakeStorage(options: { uniqueNetworkTxHash?: boolean } = {}): FakeStorage {
   const roles = new Map<string, string>();
   const challenges = new Map<string, Row>();
   const sessions = new Map<string, Row>();
@@ -151,6 +154,13 @@ export function installFakeStorage(): FakeStorage {
         status,
         by,
       ] = values;
+      if (
+        options.uniqueNetworkTxHash &&
+        tx !== null &&
+        records.some((r) => r.network === network && r.tx_hash === tx)
+      ) {
+        throw Object.assign(new Error('duplicate key value'), { code: '23505' });
+      }
       records.push({
         id,
         organization_wallet: org,
@@ -199,10 +209,54 @@ export function installFakeStorage(): FakeStorage {
       });
       return empty;
     }
+    if (text.startsWith('UPDATE aid_records SET recipient_name = $2')) {
+      const [id, name, wallet, purpose, stroops, code, issuer, network, tx, date, note, consent] =
+        values;
+      const [status, org, version] = values.slice(12);
+      const record = records.find(
+        (r) =>
+          r.id === id &&
+          r.organization_wallet === org &&
+          !r.voided_at &&
+          String(r.version) === String(version),
+      );
+      if (!record) return empty;
+      if (
+        options.uniqueNetworkTxHash &&
+        tx !== null &&
+        records.some((r) => r !== record && r.network === network && r.tx_hash === tx)
+      ) {
+        throw Object.assign(new Error('duplicate key value'), { code: '23505' });
+      }
+      Object.assign(record, {
+        recipient_name: name,
+        recipient_wallet: wallet,
+        purpose,
+        amount_stroops: stroops,
+        asset_code: code,
+        asset_issuer: issuer,
+        network,
+        tx_hash: tx,
+        disbursement_date: date,
+        note,
+        recipient_consent: consent,
+        status,
+        updated_at: new Date(),
+        version: Number(record.version) + 1,
+      });
+      return { rows: [], rowCount: 1 };
+    }
     if (text.startsWith('UPDATE aid_records SET status')) {
       const record = records.find((r) => r.id === values[0]);
       if (record) record.status = values[1];
       return empty;
+    }
+    if (text.startsWith('SELECT 1 FROM aid_records WHERE network = $1 AND tx_hash = $2')) {
+      const [network, tx, ownId] = values;
+      const claimed = records.some(
+        (r) => r.network === network && r.tx_hash === tx && r.id !== ownId && !r.voided_at,
+      );
+      return claimed ? one({ '?column?': 1 }) : empty;
     }
     if (text.startsWith('SELECT 1 FROM verification_results')) {
       const v = latestVerification(values[0]);
@@ -261,6 +315,12 @@ export function installFakeStorage(): FakeStorage {
     statements,
     audit,
     setRole: (wallet, role) => void roles.set(wallet, role),
+    voidRecord: (id) => {
+      const record = records.find((r) => r.id === id);
+      if (!record) throw new Error('Unknown fake record: ' + id);
+      record.voided_at = new Date();
+      record.status = 'voided';
+    },
     restore: () => {
       query.mockRestore();
       connect.mockRestore();

@@ -28,16 +28,16 @@ Responses are sent with `Cache-Control: no-store`.
 
 All parameters are optional. Every value is a string of at most 160 characters.
 
-| Parameter      | Meaning                                                                        | Valid values                                                               |
-| -------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `network`      | Only records on this network.                                                  | `testnet` or `mainnet`.                                                    |
-| `status`       | Only records with this status.                                                 | `verified`, `mismatch`, `not-found`, `unverified`, `pending`, or `voided`. |
-| `organization` | Only records from this organization wallet.                                    | A valid Stellar public key.                                                |
-| `asset`        | Only records in this asset.                                                    | 1 to 12 letters or digits. Matched case-insensitively.                     |
-| `from`, `to`   | Only records with a disbursement date on or after `from` or on or before `to`. | A real calendar date as `YYYY-MM-DD`. `from` must not be later than `to`.  |
-| `q`            | Text search over the purpose, the organization name, and the record id.        | A non-empty string.                                                        |
-| `limit`        | Page size.                                                                     | An integer from 1 to 100. Defaults to 20.                                  |
-| `cursor`       | Continue from a previous page.                                                 | The `nextCursor` value from the previous response, unchanged.              |
+| Parameter      | Meaning                                                                        | Valid values                                                                            |
+| -------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `network`      | Only records on this network.                                                  | `testnet` or `mainnet`.                                                                 |
+| `status`       | Only records with this status.                                                 | `verified`, `mismatch`, `not-found`, `unverified`, `pending`, `duplicate`, or `voided`. |
+| `organization` | Only records from this organization wallet.                                    | A valid Stellar public key.                                                             |
+| `asset`        | Only records in this asset.                                                    | 1 to 12 letters or digits. Matched case-insensitively.                                  |
+| `from`, `to`   | Only records with a disbursement date on or after `from` or on or before `to`. | A real calendar date as `YYYY-MM-DD`. `from` must not be later than `to`.               |
+| `q`            | Text search over the purpose, the organization name, and the record id.        | A non-empty string.                                                                     |
+| `limit`        | Page size.                                                                     | An integer from 1 to 100. Defaults to 20.                                               |
+| `cursor`       | Continue from a previous page.                                                 | The `nextCursor` value from the previous response, unchanged.                           |
 
 ### Response
 

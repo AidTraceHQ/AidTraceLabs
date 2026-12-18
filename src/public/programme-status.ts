@@ -8,7 +8,7 @@
  */
 
 export type RecordStatus =
-  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate' | 'voided';
 
 /** Human-readable label for every status value. Never empty. */
 export function statusLabel(status: RecordStatus): string {
@@ -18,6 +18,7 @@ export function statusLabel(status: RecordStatus): string {
     'not-found': 'Not found on-chain',
     unverified: 'Unverified',
     pending: 'Verification pending',
+    duplicate: 'Duplicate payment reference',
     voided: 'Voided',
   };
   return labels[status] ?? 'Unknown';
@@ -35,6 +36,7 @@ export function statusSymbol(status: RecordStatus): string {
     'not-found': '✗',
     unverified: '?',
     pending: '⋯',
+    duplicate: '⧉',
     voided: '∅',
   };
   return symbols[status] ?? '?';

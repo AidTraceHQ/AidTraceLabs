@@ -11,6 +11,8 @@ All notable changes to AidTrace are documented here. This changelog follows [Kee
 - Public transparency and beneficiary record views with consent-aware data projection.
 - Automated API, verification, utility, and frontend tests.
 - Repository contribution, security, and community guidance.
+- Rate-limited, schema-validated record reconciliation (`POST /api/records/:id/reconcile`) that checks a payment reference only on the selected network and with complete payment details; a transaction hash alone never produces `verified`.
+- Explicit `duplicate` verification status for a transaction reference already held by another active record on the same network, so one transaction is never counted as several payments. Create and edit return `409` with `"code": "duplicate_reference"` without identifying the other record.
 
 ### Known limitations
 
