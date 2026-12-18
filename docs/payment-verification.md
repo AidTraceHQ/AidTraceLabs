@@ -86,6 +86,19 @@ The result also shows the closest operation (highest number of matching fields) 
 - **Manual:** `POST /api/records/:id/verify` (any signed-in user, with CSRF). It is limited to 30 requests per minute per wallet and returns the stored record if a `verified` or `mismatch` result is less than one hour old.
 - **Scheduled:** `npm run records:reverify` re-checks non-voided records with a hash whose latest check is more than 24 hours old, up to 50 records and two minutes per run. `pending` and `not-found` results are therefore retried on that schedule even if nobody clicks anything.
 - **After edits:** Editing a record records a new `pending`/`unverified` entry and re-runs the check immediately.
+- **Reconciliation:** `POST /api/records/:id/reconcile` (see [Reconciliation](#reconciliation)).
+
+## Reconciliation
+
+Reconciliation lets the record's organization (or an admin) confirm a payment from its own statement or wallet history. It is implemented in `server/disbursement-verification.ts` and reuses the Horizon check above; it does not execute, release or retry payments.
+
+1. **Schema.** The request must carry the selected `network`, the `txHash`, and the complete payment details: `recipientAddress`, `amount`, `asset`, and `assetIssuer` for non-`XLM` assets. Unknown fields, non-object bodies and over-long fields are rejected before parsing. A hash on its own is rejected with `400`.
+2. **Rate limits.** The database-backed limiter allows 10 requests per wallet per minute, counted before validation so malformed floods use the same budget, and 5 authorized, well-formed requests per record per minute, counted before the comparison with the record. Wallet keys are HMAC pseudonyms keyed by `PSEUDONYM_SECRET`, so the stored limiter keys cannot be matched to a wallet by hashing known addresses.
+3. **Comparison with the record.** The submitted network, hash, recipient, amount, asset and issuer must equal the record's. Any difference returns `409` listing the differing field names. A reference is never looked up on a network other than the record's.
+4. **Check.** Only then does AidTrace run the verifier. As a second guard, a `verified` result stands only when its evidence names the same network, reference, source, destination, amount, asset and issuer; otherwise it is stored as `mismatch` with the difference `Verification evidence did not cover every payment detail; a transaction reference alone cannot verify a payment.`
+5. **Storage and audit.** The result is added to the record's history and audited as `record_reconciliation_checked` with only the status, network and ledger as metadata. A `verified` or `mismatch` result under an hour old is reused (`cached: true`) without a new result or audit event.
+
+A rejected request (`400`, `401`, `403`, `404`, `409` or `429`) stores no verification result, changes no record status, writes no audit event and makes no Horizon request.
 
 ## Re-checks and history
 
