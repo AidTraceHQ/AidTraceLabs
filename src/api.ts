@@ -27,7 +27,8 @@ export type PageEnvelope = {
   facets?: { organizations?: string[]; assets?: string[]; actions?: string[] };
   summary?: {
     byStatus?: {
-      status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+      status:
+        'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate' | 'voided';
       asset: string;
       amount: string;
     }[];

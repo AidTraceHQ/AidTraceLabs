@@ -71,7 +71,8 @@ const recordFormErrorMessages: Record<RecordFormField, string> = {
   date: 'Choose a disbursement date.',
   txHash: 'A Stellar transaction hash must contain exactly 64 hexadecimal characters.',
 };
-type Verification = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+type Verification =
+  'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate' | 'voided';
 type LedgerTotal = { status: Verification; asset: string; amount: string };
 type Session = {
   address: string;
@@ -169,6 +170,7 @@ const labelStatus = (status: Verification) =>
     'not-found': 'Not found',
     unverified: 'Unverified',
     pending: 'Checking…',
+    duplicate: 'Duplicate reference',
     voided: 'Voided',
   })[status] || 'Unverified';
 
@@ -1758,6 +1760,7 @@ export default function App() {
                     'not-found',
                     'unverified',
                     'pending',
+                    'duplicate',
                     'voided',
                   ] as Verification[]
                 ).map((status) => (
