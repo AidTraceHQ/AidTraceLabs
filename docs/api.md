@@ -19,6 +19,8 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `PUT /api/records/:id`                                             | Owning organization or admin, CSRF            | Edit an allowed record.                                                                              |
 | `POST /api/records/:id/void`                                       | Owning organization or admin, CSRF            | Void a record with a reason; does not delete it.                                                     |
 | `POST /api/records/:id/verify`                                     | Authenticated, CSRF                           | Request a verification check.                                                                        |
+| `POST /api/payment-imports/preview`                                | Active organization member or admin, CSRF     | Validate a payment CSV preview without writing records or starting verification.                     |
+| `POST /api/payment-imports/commit`                                 | Active organization member or admin, CSRF     | Atomically commit a valid preview/CSV using an idempotent retry key; records stay `unverified`.      |
 | `GET /api/admin/roles`                                             | Admin                                         | Filter and page role assignments.                                                                    |
 | `POST /api/admin/roles`                                            | Admin, CSRF                                   | Assign a role.                                                                                       |
 | `DELETE /api/admin/roles/:address`                                 | Admin, CSRF                                   | Remove a role assignment.                                                                            |
@@ -34,6 +36,8 @@ The two public read-only routes, `GET /api/transparency` and `GET /api/records/:
 The transparency query accepts `q`, `organization`, `asset`, `network`, `status`, `from`, `to`, `limit`, and `cursor`. Admin roles accept `role`, `q`, `limit`, and `cursor`; audit accepts `action`, `address`, `recordId`, `q`, `limit`, and `cursor`. The API validates filters and binds signed cursors to their query filters.
 
 List responses include `nextCursor` and `hasMore`. `GET /api/transparency` also includes `total`, the number of records matching the bound filters, independent of `limit` and `cursor`.
+
+Payment import preview accepts a CSV body (or JSON `{ "csv": "..." }`) with the documented record columns and returns per-row validation errors, duplicate network/transaction-hash detection, and normalized rows without writing anything. Commit accepts the preview output (`preview` or `rows`) or the same CSV, requires a `retryKey` (or `Idempotency-Key` header), validates all rows again, and commits every row in one transaction or none. Retrying the same key with the same rows replays the stored result; reusing a key for different rows returns `409`. Imported records remain `unverified`, do not trigger Horizon verification, and each import is audited.
 
 Authentication challenge inputs are `{ address, network }`. Signature verification accepts `{ challengeId, address, network, signature }`. Record write fields are validated server-side; mutating request bodies include `csrfToken`.
 
