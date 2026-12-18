@@ -1,5 +1,6 @@
 # Manual Test Checklist
 
+- [ ] The favicon loads at `/favicon.svg` with no 404, and the page has `color-scheme` set to `"light dark"`.
 - [ ] With `npm run dev`, temporarily throw `new Error('boom')` during `App` render. Check that the page title stays intact and a styled fallback appears without error details or a stack trace. Remove the throw and activate “Reload page” to confirm the app renders normally.
 
 ## Skip link (keyboard)
@@ -9,6 +10,20 @@ Run `npm run dev`, load the app, and use only the keyboard.
 - [ ] Press Tab once from the page body: the "Skip to main content" link becomes visible and focused, and it does not shift the layout.
 - [ ] Press Enter: focus moves to the main region, and the next Tab continues inside the main content instead of restarting at the top bar.
 - [ ] With keyboard focus elsewhere, the skip link is not visible and does not consume layout space.
+
+## Record form field errors
+
+Run `npm run dev`, connect a wallet with record permissions, and open "Add record".
+
+- [ ] Submit with the recipient name empty. Focus moves to Recipient name, which has `aria-invalid="true"` and an `aria-describedby` pointing to its inline error.
+- [ ] Check the same field focus and error association for a whitespace-only recipient, a missing purpose, an amount of `0`, an invalid beneficiary Stellar address, and a 63-character transaction hash. Each error is associated with its corresponding input.
+- [ ] Select "Other (enter asset code)" in Asset. Focus moves to the newly displayed Asset code input.
+- [ ] Open a record that can be voided and submit the empty reason. Focus moves to Reason for voiding, which has `aria-invalid="true"` and an `aria-describedby` pointing to its inline error.
+
+## Record amounts
+
+- [ ] Run `npm run dev` and filter Public Transparency to one verified record for `1000.5 USDC`. Check that the summary, row, and View dialog all show `1,000.5 USDC`.
+- [ ] Check the same grouping in Beneficiary Records and My Activity. Transactions without an amount still show a dash.
 
 ## Dialog focus (Add record and record details)
 
@@ -28,3 +43,13 @@ Run `npm run dev` and check both dialogs: "Add record" (New disbursement, signed
 - [ ] Focus outlines stay visible on dialog controls.
 - [ ] After closing, `inert` is removed: the header, filters, and table can be clicked and tabbed to again.
 - [ ] Other flows (sign-in, filters, ledger Previous and Next, admin Load more, toasts, and admin tabs) behave as before.
+
+## Live region announcements (activity stream and verification)
+
+Run `npm run dev` with a screen reader on (VoiceOver, NVDA, or JAWS). Sign in with a wallet and open "My Stellar activity".
+
+- [ ] The stream status ("Live stream", "Polling fallback", "Connecting", "Offline") is announced politely when it changes, for example Connecting then Live stream after the page loads, without any key press.
+- [ ] Going offline in the browser dev tools, then back online, announces the new stream status each time. Nothing is announced when the status stays the same, such as when the activity list refreshes or you switch filters.
+- [ ] In the record details dialog, activate "Verify". The screen reader announces "Verification: Checking…" and then "Verification: <result>" (for example "Verified on-chain"), without moving focus.
+- [ ] The completion toast does not cause a duplicate or conflicting announcement that drowns out the result.
+- [ ] Typing in other fields or re-rendering the page repeats no announcement.

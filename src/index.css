@@ -807,6 +807,15 @@ td small.subcell {
   line-height: 1.7;
   margin: 15px 0;
 }
+.field-error {
+  color: #b43d4b;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.dark .field-error {
+  color: #ff858e;
+}
 .form-hint svg {
   flex-shrink: 0;
   color: #6255d7;
@@ -1211,4 +1220,15 @@ td small.subcell {
   .button {
     white-space: normal;
   }
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
