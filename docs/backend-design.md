@@ -183,6 +183,28 @@ Indexes: `audit_events_created_idx(created_at DESC, id DESC)`, `audit_events_act
 
 Audit writes pass structured detail in `metadata_json` as a parameterized `$n::jsonb` argument, never by interpolating values into SQL text. Role changes store `previousRole` and `newRole`; record voids store `voidReason`; verification checks store `status` and `ledger`; record creates and updates store `network` and `status` (updates also store `version`); and session events store `network` (logout-everywhere also stores `scope`). Session tokens and CSRF tokens are never written to audit rows. The `GET /api/audit` response contract does not include `metadata_json`.
 
+### `disputes`
+
+A dispute challenges a recorded claim without changing it. It is not an accusation and nothing resolves it automatically; a person sets the state.
+
+| Column             | Type          | Constraint                                                                        |
+| ------------------ | ------------- | --------------------------------------------------------------------------------- |
+| `id`               | `TEXT`        | Primary key                                                                       |
+| `aid_record_id`    | `TEXT`        | `NOT NULL`; foreign key to `aid_records.id` with `ON DELETE RESTRICT`             |
+| `claim_type`       | `TEXT`        | `NOT NULL`; one of `payment`, `delivery`, `evidence`                              |
+| `opened_by`        | `TEXT`        | `NOT NULL`; foreign key to `users.wallet_address`                                 |
+| `reason`           | `TEXT`        | `NOT NULL`; 1 to 2000 characters after trimming                                   |
+| `state`            | `TEXT`        | `NOT NULL DEFAULT 'open'`; one of `open`, `under-review`, `resolved`, `dismissed` |
+| `state_note`       | `TEXT`        | Nullable; 1 to 2000 characters after trimming                                     |
+| `state_changed_by` | `TEXT`        | Nullable; foreign key to `users.wallet_address`                                   |
+| `state_changed_at` | `TIMESTAMPTZ` | Nullable; set together with `state_changed_by` once the state leaves `open`       |
+| `created_at`       | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                          |
+| `updated_at`       | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                          |
+
+Indexes: `disputes_record_created_idx(aid_record_id, created_at DESC, id DESC)`, `disputes_state_created_idx(state, created_at DESC, id DESC)`, and the primary key.
+
+The linked record is never deleted or overwritten: the foreign key restricts deletion, and opening or deciding a dispute does not write to `aid_records`. A trigger rejects deleting a dispute and rewriting its reference, claim type, opening actor, reason or creation time. Migration 027 gives `aidtrace_runtime` `SELECT`, `INSERT` and `UPDATE` on the state columns only.
+
 ## Filtered Record Pagination
 
 Record lists always order by `created_at DESC, id DESC`. `GET /api/transparency?network=testnet&status=verified` filters on `(network, status)`, so migration 005 adds `aid_records_network_status_created_idx(network, status, created_at DESC, id DESC)`. The index supplies both the filter and the page order, so the plan needs no `Sort` node above the index scan.
