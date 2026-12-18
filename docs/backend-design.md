@@ -19,7 +19,7 @@ The Vite development server listens on port 5173 and proxies `/api` to port 3001
 
 ## Data Model
 
-All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. No foreign key declares `ON DELETE CASCADE`; PostgreSQL's default referential behavior applies.
+All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
 
 ### `schema_migrations`
 
@@ -124,6 +124,12 @@ The void-field check requires `void_reason`, `voided_by`, and `voided_at` to be 
 
 Indexes: `aid_records_created_idx(created_at DESC, id DESC)`, `aid_records_organization_created_idx(organization_wallet, created_at DESC, id DESC)`, `aid_records_recipient_created_idx(recipient_wallet, created_at DESC, id DESC)`, `aid_records_network_status_date_idx(network, status, disbursement_date, id)`, `aid_records_network_status_created_idx(network, status, created_at DESC, id DESC)` (migration 005), the primary key, and the migration-002 unique index on `(network, tx_hash)`.
 
+### `programmes`, `disbursement_batches`, and `disbursement_batch_records`
+
+Migration 018 creates organization-owned programmes and batches. A composite foreign key requires each batch's programme to belong to the same organization. Batches require a reference, date, selected network (`testnet` or `mainnet`), and state (`draft`, `open`, `reconciled`, or `cancelled`).
+
+Batch-record links use composite foreign keys to require both the batch and aid record to match the link's organization and network. An aid record can belong to at most one batch. `disbursement_batch_totals` is a view that calculates record counts and exact stroop totals from linked records, grouped by asset code and issuer; totals are not stored on the batch. The schema only groups and summarizes existing aid records: it does not submit payments or release funds.
+
 ### `verification_results`
 
 | Column                   | Type          | Constraint/default                                                                |
@@ -176,6 +182,28 @@ Index: `rate_limits_expiry_idx(expires_at)`. The application stores digests of r
 Indexes: `audit_events_created_idx(created_at DESC, id DESC)`, `audit_events_actor_created_idx(actor_wallet, created_at DESC, id DESC)`, `audit_events_record_created_idx(record_id, created_at DESC, id DESC)`, `audit_events_action_created_idx(action, created_at DESC, id DESC)`, and the primary key. Migration 005 gives `aidtrace_runtime` `SELECT` and `INSERT` only; `aidtrace_migration` owns the table and retains maintenance access.
 
 Audit writes pass structured detail in `metadata_json` as a parameterized `$n::jsonb` argument, never by interpolating values into SQL text. Role changes store `previousRole` and `newRole`; record voids store `voidReason`; verification checks store `status` and `ledger`; record creates and updates store `network` and `status` (updates also store `version`); and session events store `network` (logout-everywhere also stores `scope`). Session tokens and CSRF tokens are never written to audit rows. The `GET /api/audit` response contract does not include `metadata_json`.
+
+### `disputes`
+
+A dispute challenges a recorded claim without changing it. It is not an accusation and nothing resolves it automatically; a person sets the state.
+
+| Column             | Type          | Constraint                                                                        |
+| ------------------ | ------------- | --------------------------------------------------------------------------------- |
+| `id`               | `TEXT`        | Primary key                                                                       |
+| `aid_record_id`    | `TEXT`        | `NOT NULL`; foreign key to `aid_records.id` with `ON DELETE RESTRICT`             |
+| `claim_type`       | `TEXT`        | `NOT NULL`; one of `payment`, `delivery`, `evidence`                              |
+| `opened_by`        | `TEXT`        | `NOT NULL`; foreign key to `users.wallet_address`                                 |
+| `reason`           | `TEXT`        | `NOT NULL`; 1 to 2000 characters after trimming                                   |
+| `state`            | `TEXT`        | `NOT NULL DEFAULT 'open'`; one of `open`, `under-review`, `resolved`, `dismissed` |
+| `state_note`       | `TEXT`        | Nullable; 1 to 2000 characters after trimming                                     |
+| `state_changed_by` | `TEXT`        | Nullable; foreign key to `users.wallet_address`                                   |
+| `state_changed_at` | `TIMESTAMPTZ` | Nullable; set together with `state_changed_by` once the state leaves `open`       |
+| `created_at`       | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                          |
+| `updated_at`       | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                          |
+
+Indexes: `disputes_record_created_idx(aid_record_id, created_at DESC, id DESC)`, `disputes_state_created_idx(state, created_at DESC, id DESC)`, and the primary key.
+
+The linked record is never deleted or overwritten: the foreign key restricts deletion, and opening or deciding a dispute does not write to `aid_records`. A trigger rejects deleting a dispute and rewriting its reference, claim type, opening actor, reason or creation time. Migration 027 gives `aidtrace_runtime` `SELECT`, `INSERT` and `UPDATE` on the state columns only.
 
 ## Filtered Record Pagination
 
