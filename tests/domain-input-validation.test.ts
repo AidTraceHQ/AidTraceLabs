@@ -231,12 +231,11 @@ describe('disbursement input', () => {
     );
     expect(validateDisbursementInput(disbursement({ status: 'verified' })).ok).toBe(false);
     expect(validateDisbursementInput(disbursement({ id: 'abc' })).ok).toBe(false);
+    // JSON.parse creates an own `__proto__` property, unlike an object literal.
     const withProto = JSON.parse(
-      JSON.stringify({ ...disbursement(), constructor: { prototype: {} } }).replace(
-        '{',
-        '{"__proto__":{"admin":true},',
-      ),
+      `{"__proto__":{"admin":true},${JSON.stringify(disbursement()).slice(1)}`,
     );
+    expect(Object.keys(withProto)).toContain('__proto__');
     expect(validateDisbursementInput(withProto).ok).toBe(false);
   });
 
