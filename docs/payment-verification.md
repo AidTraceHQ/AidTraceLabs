@@ -114,6 +114,17 @@ Reconciliation lets the record's organization (or an admin) confirm a payment fr
 
 A rejected request (`400`, `401`, `403`, `404`, `409` or `429`) stores no verification result, changes no record status, writes no audit event and makes no Horizon request.
 
+## Batch reconciliation summaries
+
+`GET /api/batches/:id/reconciliation` (implemented in `server/reconciliation.ts`) totals the records linked to one disbursement batch. It reads the statuses the verifier stored and never runs, changes or replaces a check.
+
+- **Scope.** Only records linked to the batch through `disbursement_batch_records`, for the batch's own organization and network, are counted. An optional `asset` (with `assetIssuer` for non-`XLM` assets) narrows the scope. Filters and totals are built from one shared scope, so a filtered summary is exactly the matching entry of the unfiltered one.
+- **Per asset.** Totals are kept per asset code and issuer. Different assets, including the same code from different issuers, are never added together.
+- **Exact units.** Amounts are summed as integers in stroops and returned as `amountStroops` strings, with `amount` as the decimal form. Sums stay exact beyond the largest single Stellar amount.
+- **Categories.** `verified` counts records whose status is `verified` and that carry a transaction reference. `unresolved` counts `mismatch`, `not-found`, `unverified`, `pending` and `duplicate`, with a total for each. A `verified` status without a reference, or an unknown status, counts as unresolved. `recorded` is verified plus unresolved. `voided` records are reported separately and are not part of `recorded`.
+- **Not delivery.** The totals describe payments recorded and checked. A verified amount is not proof that aid was delivered or used, and the summary reports no delivery figure (`deliveryReported: false`).
+- **Access.** The batch's organization (as the session's active organization) and admins can read a summary. Anyone else gets the same `404` as for a missing batch.
+
 ## Re-checks and history
 
 Every check is stored as a row in the record's verification history; earlier results are not overwritten. The record shows its latest result: status, check time, differences, reason, ledger, transaction time, matched source, destination, amount, asset, issuer, and a Stellar explorer link. Verification checks do not change the record's `version`.

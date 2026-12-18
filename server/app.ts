@@ -5,6 +5,7 @@ import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { recordsRouter } from './records.js';
 import { disbursementVerificationRouter } from './disbursement-verification.js';
+import { reconciliationRouter } from './reconciliation.js';
 import { databaseUnavailableResponse } from './database-errors.js';
 
 const app = express();
@@ -19,6 +20,7 @@ app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
 app.use(disbursementVerificationRouter);
+app.use(reconciliationRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
   response.set('Cache-Control', 'no-store').json({ ok: true, service: 'aidtrace-wallet-api' });
