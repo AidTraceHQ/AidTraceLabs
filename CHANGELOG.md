@@ -11,6 +11,7 @@ All notable changes to AidTrace are documented here. This changelog follows [Kee
 - Public transparency and beneficiary record views with consent-aware data projection.
 - Automated API, verification, utility, and frontend tests.
 - Repository contribution, security, and community guidance.
+- Programme publish and withdraw actions with an append-only, audited publication history and an allowlisted public programme view that keeps money sent separate from aid delivered.
 
 ### Known limitations
 
