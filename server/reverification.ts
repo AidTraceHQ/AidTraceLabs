@@ -144,8 +144,8 @@ async function saveVerification(record: ClaimedRecord, result: Verification): Pr
       `INSERT INTO verification_results
          (id, aid_record_id, status, differences_json, reason, ledger,
           transaction_created_at, source_account, destination, amount_stroops,
-          asset_code, asset_issuer, checked_at, cache_expires_at)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, NOW(),
+          asset_code, asset_issuer, network, reference, checked_at, cache_expires_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(),
                CASE WHEN $3 IN ('verified', 'mismatch') THEN NOW() + INTERVAL '1 hour' END)`,
       [
         randomBytes(16).toString('hex'),
@@ -160,6 +160,8 @@ async function saveVerification(record: ClaimedRecord, result: Verification): Pr
         toStroops(result.amount),
         result.asset || null,
         result.assetIssuer || null,
+        result.network ?? null,
+        result.reference ?? null,
       ],
     );
     await client.query(

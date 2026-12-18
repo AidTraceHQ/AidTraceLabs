@@ -1,6 +1,6 @@
 import { URL } from 'node:url';
 
-type Network = 'testnet' | 'mainnet';
+export type Network = 'testnet' | 'mainnet';
 export type AidPayment = {
   network: Network;
   txHash: string;
@@ -14,6 +14,10 @@ export type AidPayment = {
 export type Verification = {
   status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending';
   checkedAt: string;
+  // Network and transaction reference the result was checked against. Absent on results
+  // stored before they were persisted.
+  network?: Network;
+  reference?: string;
   differences: string[];
   ledger?: number;
   createdAt?: string;
@@ -217,9 +221,45 @@ function explorerLink(network: Network, txHash: string): string {
   );
 }
 
+const networks: ReadonlySet<string> = new Set<Network>(['testnet', 'mainnet']);
+const transactionHashPattern = /^[0-9a-f]{64}$/i;
+
+export function isNetwork(value: unknown): value is Network {
+  return typeof value === 'string' && networks.has(value);
+}
+
+/** Returns why the payment cannot be checked at all, or null when it is complete. */
+function incompletePaymentReason(record: AidPayment): string | null {
+  if (!isNetwork(record.network)) return 'The selected network is not supported.';
+  if (!transactionHashPattern.test(record.txHash)) {
+    return 'The transaction reference is not a 64-character hexadecimal hash.';
+  }
+  if (!record.organizationWallet) return 'The organization wallet is missing.';
+  if (!record.recipientWallet) return 'The recipient wallet is missing.';
+  if (!/^[1-9]\d*$/.test(record.amountStroops ?? '')) {
+    return 'The recorded amount is missing or not a positive amount.';
+  }
+  if (!record.assetCode) return 'The recorded asset is missing.';
+  return null;
+}
+
+/**
+ * Checks a payment and stamps the result with the network and transaction reference it was
+ * checked against, so every stored result is self-describing.
+ */
 export async function checkTransaction(
   record: AidPayment,
   options: { signal?: AbortSignal } = {},
+): Promise<Verification> {
+  const result = await runCheck(record, options);
+  if (isNetwork(record.network)) result.network = record.network;
+  if (record.txHash) result.reference = record.txHash;
+  return result;
+}
+
+async function runCheck(
+  record: AidPayment,
+  options: { signal?: AbortSignal },
 ): Promise<Verification> {
   const checkedAt = new Date().toISOString();
   if (!record.txHash) {
@@ -229,6 +269,10 @@ export async function checkTransaction(
       differences: [],
       reason: 'No transaction hash was supplied.',
     };
+  }
+  const incomplete = incompletePaymentReason(record);
+  if (incomplete) {
+    return { status: 'unverified', checkedAt, differences: [], reason: incomplete };
   }
   let base: URL;
   try {

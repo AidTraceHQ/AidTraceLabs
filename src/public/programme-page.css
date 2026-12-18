@@ -1,0 +1,469 @@
+/*
+ * programme-page.css
+ *
+ * Styles for the accessible public programme report (ProgrammePage).
+ *
+ * Design decisions:
+ * - Focus rings are always visible (never suppressed) so keyboard users can
+ *   track their position. The 3px outline with 2px offset matches the global
+ *   :focus-visible rule in index.css but is repeated here so this stylesheet
+ *   is self-contained.
+ * - Status badges use a text label AND a symbol prefix. Colour is a visual
+ *   reinforcement only — removing colour must leave the status readable.
+ * - The skip link is positioned off-screen until it receives focus, at which
+ *   point it snaps into view so keyboard users can bypass the header.
+ * - No positive tabIndex values are introduced; focus order follows DOM order.
+ */
+
+/* ------------------------------------------------------------------ tokens */
+
+.pp-root {
+  --pp-ink: #20252f;
+  --pp-muted: #7d8493;
+  --pp-line: #e8eaf1;
+  --pp-surface: #fff;
+  --pp-accent: #5e50d8;
+  --pp-focus-ring: #9389ff;
+
+  /* Status palette — text + background pairs */
+  --pp-verified-bg: #e8f8f1;
+  --pp-verified-fg: #0d6b4f;
+  --pp-mismatch-bg: #fff0e6;
+  --pp-mismatch-fg: #8c3d12;
+  --pp-not-found-bg: #fff0f1;
+  --pp-not-found-fg: #8a2130;
+  --pp-unverified-bg: #f0efff;
+  --pp-unverified-fg: #4a3fad;
+  --pp-pending-bg: #fff6df;
+  --pp-pending-fg: #7a5516;
+  --pp-voided-bg: #f0f1f4;
+  --pp-voided-fg: #575f70;
+
+  font-family: 'DM Sans', sans-serif;
+  color: var(--pp-ink);
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 24px 32px;
+  box-sizing: border-box;
+}
+
+/* --------------------------------------------------------- skip navigation */
+
+.pp-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  z-index: 100;
+  /* When focused, snap it into view */
+  &:focus {
+    position: fixed;
+    left: 16px;
+    top: 16px;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 10px 18px;
+    background: var(--pp-accent);
+    color: #fff;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 8px;
+    text-decoration: none;
+    outline: 3px solid var(--pp-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* --------------------------------------------------------------- focus ring */
+
+.pp-root a:focus-visible,
+.pp-root button:focus-visible,
+.pp-root input:focus-visible,
+.pp-root select:focus-visible {
+  outline: 3px solid var(--pp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* -------------------------------------------------------------------- hero */
+
+.pp-hero {
+  margin: 24px 0 20px;
+}
+
+.pp-eyebrow {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  color: var(--pp-accent);
+  margin: 0 0 8px;
+}
+
+.pp-hero h1 {
+  font-family: 'Manrope', sans-serif;
+  font-size: clamp(1.6rem, 3.5vw, 2.25rem);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  margin: 0 0 10px;
+  line-height: 1.15;
+}
+
+.pp-lead {
+  max-width: 680px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--pp-muted);
+  margin: 0;
+}
+
+/* ------------------------------------------------------------------- alert */
+
+.pp-alert {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 1px solid #f7d0d4;
+  border-radius: 8px;
+  background: #fff0f1;
+  color: #8a2130;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* --------------------------------------------------------- section headings */
+
+.pp-section-title {
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 24px 0 10px;
+  color: var(--pp-ink);
+}
+
+/* -------------------------------------------------------------- measures dl */
+
+.pp-measures {
+  margin-bottom: 24px;
+}
+
+.pp-measures-note {
+  font-size: 11px;
+  color: var(--pp-muted);
+  margin: 0 0 14px;
+  line-height: 1.6;
+}
+
+.pp-measures-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.pp-measure-card {
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--pp-surface);
+}
+
+.pp-measure-card dt {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--pp-muted);
+  margin-bottom: 6px;
+}
+
+.pp-measure-card dd {
+  font-family: 'Manrope', sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--pp-ink);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- live status */
+
+.pp-live-status {
+  font-size: 11px;
+  color: var(--pp-muted);
+  margin: 0 0 10px;
+  min-height: 1.4em;
+}
+
+/* --------------------------------------------------------------- table wrap */
+
+.pp-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--pp-line);
+  border-radius: 10px;
+  background: var(--pp-surface);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+/* Caption is visible and placed above the table */
+caption {
+  text-align: left;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--pp-line);
+  caption-side: top;
+}
+
+.pp-caption-title {
+  display: block;
+  font-family: 'Manrope', sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--pp-ink);
+  margin-bottom: 4px;
+}
+
+.pp-caption-note {
+  display: block;
+  font-size: 10px;
+  color: var(--pp-muted);
+  line-height: 1.6;
+  white-space: normal;
+  max-width: 700px;
+}
+
+thead {
+  background: color-mix(in srgb, var(--pp-surface) 90%, #8e94aa 10%);
+}
+
+th[scope] {
+  text-align: left;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: var(--pp-muted);
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--pp-line);
+}
+
+td {
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--pp-line);
+  font-size: 11px;
+  color: var(--pp-ink);
+  vertical-align: middle;
+  white-space: normal;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Focus ring on interactive table cells */
+tbody tr:focus-within {
+  outline: 2px solid var(--pp-focus-ring);
+  outline-offset: -2px;
+}
+
+.pp-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------- status badges
+ *
+ * Each badge shows:
+ *   1. A monospace symbol (aria-hidden) — not colour-dependent
+ *   2. A text label visible to everyone
+ *   3. A background tint and text colour as a visual supplement
+ *
+ * Removing all CSS colour still leaves the status readable via the symbol
+ * and text label.
+ */
+
+.pp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pp-status-symbol {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.pp-status-text {
+  /* Always visible — never hidden */
+}
+
+/* Colour tints (supplement, not sole indicator) */
+.pp-status--verified {
+  background: var(--pp-verified-bg);
+  color: var(--pp-verified-fg);
+}
+.pp-status--mismatch {
+  background: var(--pp-mismatch-bg);
+  color: var(--pp-mismatch-fg);
+}
+.pp-status--not-found {
+  background: var(--pp-not-found-bg);
+  color: var(--pp-not-found-fg);
+}
+.pp-status--unverified {
+  background: var(--pp-unverified-bg);
+  color: var(--pp-unverified-fg);
+}
+.pp-status--pending {
+  background: var(--pp-pending-bg);
+  color: var(--pp-pending-fg);
+}
+.pp-status--voided {
+  background: var(--pp-voided-bg);
+  color: var(--pp-voided-fg);
+}
+
+/* ------------------------------------------------------------------ empty */
+
+.pp-empty {
+  text-align: center;
+  padding: 32px 16px;
+  color: var(--pp-muted);
+  font-size: 12px;
+  white-space: normal;
+}
+
+/* --------------------------------------------------------------- skeleton */
+
+.pp-skeleton {
+  display: block;
+  width: 90px;
+  height: 11px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #e8eaf0 20%, #f6f7fa 45%, #e8eaf0 70%);
+  background-size: 200% 100%;
+  animation: pp-shimmer 1.4s infinite;
+}
+
+@keyframes pp-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ------------------------------------------------------------- pagination */
+
+.pp-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  font-size: 11px;
+  color: var(--pp-muted);
+  flex-wrap: wrap;
+}
+
+.pp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--pp-line);
+  border-radius: 8px;
+  padding: 9px 14px;
+  background: var(--pp-surface);
+  color: var(--pp-ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 38px;
+  /* Minimum touch target */
+  min-width: 80px;
+  justify-content: center;
+}
+
+.pp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pp-btn:focus-visible {
+  outline: 3px solid var(--pp-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ footer */
+
+.pp-foot {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--pp-line);
+  font-size: 10px;
+  color: var(--pp-muted);
+  line-height: 1.7;
+}
+
+.pp-foot p {
+  margin: 0;
+}
+
+/* ------------------------------------------------------------- records section */
+
+.pp-records-section {
+  margin-top: 8px;
+}
+
+/* ---------------------------------------------------------------- responsive */
+
+@media (max-width: 700px) {
+  .pp-root {
+    padding: 0 14px 24px;
+  }
+
+  .pp-measures-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pp-pagination {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .pp-btn {
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .pp-hero h1 {
+    font-size: 1.4rem;
+  }
+}
+
+/* ------------------------------------------------ high-contrast / forced-colors */
+
+@media (forced-colors: active) {
+  .pp-status {
+    border: 1px solid ButtonText;
+    background: Canvas;
+    color: ButtonText;
+  }
+
+  .pp-btn {
+    border: 1px solid ButtonText;
+  }
+
+  .pp-skip-link:focus {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

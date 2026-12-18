@@ -1278,6 +1278,84 @@ integration('Database-backed wallet, records, and authorization flows', () => {
     expect(duplicate.status).toBe(409);
   }, 120_000);
 
+  it('persists network and reference on each appended result and reads legacy rows', async () => {
+    const adminSession = await login(admin);
+    const organization = Keypair.random();
+    const recipient = Keypair.random();
+    await assignRole(adminSession, organization, 'organization');
+    const session = await login(organization);
+    const hash = createHash('sha256')
+      .update('network-reference-' + Keypair.random().publicKey())
+      .digest('hex');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 404 })),
+    );
+
+    const created = await createRecord(session, recipient, 'Network reference history', {
+      txHash: hash,
+    });
+    expect(created.status).toBe(201);
+    const recordId = created.body.record.id as string;
+    expect(created.body.record.verification).toMatchObject({
+      status: 'not-found',
+      network: 'testnet',
+      reference: hash,
+    });
+    expect(created.body.record.verification.checkedAt).toBeTruthy();
+
+    for (let index = 0; index < 2; index += 1) {
+      const rechecked = await request(app)
+        .post('/api/records/' + recordId + '/verify')
+        .set('Origin', origin)
+        .set('Cookie', session.cookie)
+        .send({ csrfToken: session.csrfToken });
+      expect(rechecked.status).toBe(200);
+    }
+
+    const history = await pool.query<{
+      status: string;
+      network: string | null;
+      reference: string | null;
+      checked_at: Date;
+    }>(
+      `SELECT status, network, reference, checked_at FROM verification_results
+       WHERE aid_record_id = $1 ORDER BY checked_at ASC, id ASC`,
+      [recordId],
+    );
+    // One result from creation plus one per explicit check: nothing is overwritten.
+    expect(history.rows).toHaveLength(3);
+    for (const row of history.rows) {
+      expect(row).toMatchObject({ status: 'not-found', network: 'testnet', reference: hash });
+      expect(row.checked_at).toBeInstanceOf(Date);
+    }
+
+    // A result stored before the columns existed has NULL network/reference and stays readable.
+    await pool.query(
+      `INSERT INTO verification_results (id, aid_record_id, status, differences_json, reason, checked_at)
+       VALUES ($1, $2, 'pending', '[]'::jsonb, 'legacy', NOW() + INTERVAL '1 minute')`,
+      [randomUUID().replaceAll('-', ''), recordId],
+    );
+    const legacy = await request(app)
+      .get('/api/transparency')
+      .query({ q: 'Network reference history' })
+      .set('Cookie', session.cookie);
+    expect(legacy.status).toBe(200);
+    const legacyRecord = legacy.body.records.find(
+      (record: { id: string }) => record.id === recordId,
+    );
+    expect(legacyRecord.verification.status).toBe('pending');
+    expect(legacyRecord.verification.reason).toBe('legacy');
+    expect(legacyRecord.verification).not.toHaveProperty('network');
+    expect(legacyRecord.verification).not.toHaveProperty('reference');
+
+    // The transaction reference is withheld from consent-off public views, like txHash.
+    const publicView = await request(app)
+      .get('/api/transparency')
+      .query({ q: 'Network reference history' });
+    expect(JSON.stringify(publicView.body)).not.toContain(hash);
+  }, 120_000);
+
   it('stores the transaction memo and withholds it from consent-off public views', async () => {
     const adminSession = await login(admin);
     const organization = Keypair.random();
@@ -2078,6 +2156,152 @@ integration('Database-backed wallet, records, and authorization flows', () => {
         expect(await adminCount([callerA.address, adminB.address, adminC.address])).toBe(1);
       });
     }, 60_000);
+
+    it('limits organization selection and record writes to explicit memberships', async () => {
+      const adminSession = await login(admin);
+      const organization = Keypair.random();
+      const secondOrganization = Keypair.random();
+      const member = Keypair.random();
+      const outsider = Keypair.random();
+      const recipient = Keypair.random();
+      wallets.add(recipient.publicKey());
+      await assignRole(adminSession, organization, 'organization');
+      await assignRole(adminSession, secondOrganization, 'organization');
+
+      for (const organizationWallet of [organization.publicKey(), secondOrganization.publicKey()]) {
+        const granted = await request(app)
+          .post('/api/admin/organization-memberships')
+          .set('Origin', origin)
+          .set('Cookie', adminSession.cookie)
+          .send({
+            csrfToken: adminSession.csrfToken,
+            organizationWallet,
+            memberWallet: member.publicKey(),
+          });
+        expect(granted.status).toBe(201);
+      }
+      await expectAuditEvent('organization_membership_granted', adminSession.address, {
+        subjectWallet: member.publicKey(),
+        metadata: { organizationWallet: secondOrganization.publicKey() },
+      });
+
+      const memberSession = await login(member);
+      const available = await request(app)
+        .get('/api/organizations')
+        .set('Cookie', memberSession.cookie);
+      expect(available.status).toBe(200);
+      expect(available.body.organizations).toEqual(
+        expect.arrayContaining([
+          {
+            walletAddress: organization.publicKey(),
+            displayName: expect.any(String),
+          },
+          {
+            walletAddress: secondOrganization.publicKey(),
+            displayName: expect.any(String),
+          },
+        ]),
+      );
+
+      const selected = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({
+          csrfToken: memberSession.csrfToken,
+          organizationWallet: organization.publicKey(),
+        });
+      expect(selected.status).toBe(200);
+      expect(selected.body.activeOrganization).toBe(organization.publicKey());
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(organization.publicKey());
+
+      const forbiddenSelection = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: outsider.publicKey() });
+      expect(forbiddenSelection.status).toBe(403);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(organization.publicKey());
+
+      const created = await createRecord(memberSession, recipient, 'Member-scoped record');
+      expect(created.status).toBe(201);
+      expect(created.body.record.organization).toBe(organization.publicKey());
+      expect(created.body.record.createdBy).toBe(member.publicKey());
+      const privateMemberView = await request(app)
+        .get('/api/records/' + created.body.record.id)
+        .set('Cookie', memberSession.cookie);
+      expect(privateMemberView.body.record.recipient).toBe('Confidential beneficiary');
+      expect(privateMemberView.body.record.recipientAddress).toBe(recipient.publicKey());
+
+      const selectedSecondOrganization = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({
+          csrfToken: memberSession.csrfToken,
+          organizationWallet: secondOrganization.publicKey(),
+        });
+      expect(selectedSecondOrganization.status).toBe(200);
+      const secondCreated = await createRecord(memberSession, recipient, 'Second scoped record');
+      expect(secondCreated.status).toBe(201);
+      expect(secondCreated.body.record.organization).toBe(secondOrganization.publicKey());
+
+      const outsiderSession = await login(outsider);
+      const publicView = await request(app).get('/api/records/' + created.body.record.id);
+      expect(publicView.body.record.recipient).toMatch(/^Beneficiary-/);
+      expect(publicView.body.record.recipientAddress).toBe('');
+      const deniedWrite = await createRecord(outsiderSession, Keypair.random(), 'Not authorized');
+      expect(deniedWrite.status).toBe(403);
+
+      const retainedSelection = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: outsider.publicKey() });
+      expect(retainedSelection.status).toBe(403);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(secondOrganization.publicKey());
+
+      const reselected = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: organization.publicKey() });
+      expect(reselected.status).toBe(200);
+      const revoked = await request(app)
+        .delete(
+          '/api/admin/organization-memberships/' +
+            encodeURIComponent(organization.publicKey()) +
+            '/' +
+            encodeURIComponent(member.publicKey()),
+        )
+        .set('Origin', origin)
+        .set('Cookie', adminSession.cookie)
+        .send({ csrfToken: adminSession.csrfToken });
+      expect(revoked.status).toBe(200);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBeNull();
+      const privateAfterRevocation = await request(app)
+        .get('/api/records/' + created.body.record.id)
+        .set('Cookie', memberSession.cookie);
+      expect(privateAfterRevocation.body.record.recipient).toMatch(/^Beneficiary-/);
+      const deniedAfterRevocation = await createRecord(
+        memberSession,
+        recipient,
+        'Revoked member write',
+      );
+      expect(deniedAfterRevocation.status).toBe(403);
+    });
 
     it.each([
       { name: 'remove/remove', a: 'remove', b: 'remove' },
