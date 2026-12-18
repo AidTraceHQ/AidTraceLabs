@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendFundingCommitmentAmendment,
   createFundingCommitmentHistory,
+  fundingBudgetViolations,
   getCurrentFundingCommitment,
 } from '../server/funding-commitment-history.js';
 
@@ -127,5 +128,58 @@ describe('funding commitment history', () => {
         changedFields: { allocatedAmount: 1.5 },
       }),
     ).toThrow('Funding commitment allocatedAmount must be a non-negative safe integer.');
+  });
+
+  it('caps each funding stage by the stage before it', () => {
+    expect(fundingBudgetViolations(initialCommitment)).toEqual([]);
+    expect(
+      fundingBudgetViolations({ ...initialCommitment, allocatedAmount: 800, disbursedAmount: 800 }),
+    ).toEqual([]);
+    expect(fundingBudgetViolations({ ...initialCommitment, allocatedAmount: 801 })).toEqual([
+      { field: 'allocatedAmount', limit: 'approvedAmount', amount: 801, limitAmount: 800 },
+    ]);
+    expect(
+      fundingBudgetViolations({
+        committedAmount: 10,
+        approvedAmount: 20,
+        allocatedAmount: 30,
+        disbursedAmount: 40,
+      }).map(({ field }) => field),
+    ).toEqual(['approvedAmount', 'allocatedAmount', 'disbursedAmount']);
+  });
+
+  it('rejects an over-budget initial version or amendment and keeps the history unchanged', () => {
+    expect(() =>
+      createFundingCommitmentHistory({
+        amounts: { ...initialCommitment, approvedAmount: 1_001 },
+        actor: 'reviewer-1',
+        amendedAt: '2026-01-01T10:00:00Z',
+        reason: 'Initial commitment',
+      }),
+    ).toThrow('Funding commitment approvedAmount exceeds committedAmount.');
+
+    const history = createFundingCommitmentHistory({
+      amounts: initialCommitment,
+      actor: 'reviewer-1',
+      amendedAt: '2026-01-01T10:00:00Z',
+      reason: 'Initial commitment',
+    });
+    expect(() =>
+      appendFundingCommitmentAmendment(history, {
+        actor: 'reviewer-2',
+        amendedAt: '2026-01-02T10:00:00Z',
+        reason: 'Allocation above the approved budget',
+        changedFields: { allocatedAmount: 900 },
+      }),
+    ).toThrow('Funding commitment allocatedAmount exceeds approvedAmount.');
+    expect(() =>
+      appendFundingCommitmentAmendment(history, {
+        actor: 'reviewer-2',
+        amendedAt: '2026-01-02T10:00:00Z',
+        reason: 'Approval cut below what is already allocated',
+        changedFields: { approvedAmount: 400 },
+      }),
+    ).toThrow('Funding commitment allocatedAmount exceeds approvedAmount.');
+    expect(history).toHaveLength(1);
   });
 });
