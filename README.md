@@ -41,7 +41,7 @@ flowchart LR
   Horizon --> Testnet[Testnet or Mainnet]
 ```
 
-The API stores sessions, roles, aid records, verification history, rate-limit counters, and audit events in PostgreSQL. Wallet login signs a short-lived server challenge. Public records use a consent-aware projection; the default projection pseudonymizes the beneficiary and withholds selected identifiers. See [architecture](docs/architecture.md), [API routes](docs/api.md), [payment verification](docs/payment-verification.md), [security](docs/security.md), and [deployment](docs/deployment.md).
+The API stores sessions, roles, aid records, verification history, rate-limit counters, and audit events in PostgreSQL. Wallet login signs a short-lived server challenge. Public records use a consent-aware projection; the default projection pseudonymizes the beneficiary and withholds selected identifiers. See [architecture](docs/architecture.md), [API routes](docs/api.md), [payment verification](docs/payment-verification.md), [security](docs/security.md), [deployment](docs/deployment.md), and the [evidence hash anchoring evaluation](docs/evidence-hash-anchoring-evaluation.md).
 
 ## Stack
 
