@@ -25,7 +25,9 @@ injection, secret compromise, and abuse of public endpoints.
   `SESSION_SECRET`, and withhold selected direct identifiers. This is data minimization, not
   anonymity.
 - Rate limits use database-backed counters for selected authentication, write, and verification
-  operations. Responses disable caching.
+  operations. Responses disable caching. Reconciliation (`POST /api/records/:id/reconcile`) keys its
+  per-wallet counter with an HMAC pseudonym instead of the wallet address, validates a bounded
+  schema before any lookup, and stores nothing for rejected requests.
 - The `aidtrace_runtime` database role can read and append audit events but cannot update or delete
   them. The separate `aidtrace_migration` owner role retains maintenance access; this does not
   protect against that owner or a database superuser.

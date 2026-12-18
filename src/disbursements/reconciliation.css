@@ -1,0 +1,247 @@
+.reconciliation-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 0 23px 18px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reconciliation-form label {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.reconciliation-form input {
+  min-width: 240px;
+  flex: 0 1 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.reconciliation-form input[aria-invalid='true'] {
+  border-color: #b43d4b;
+}
+
+.reconciliation-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.reconciliation-body {
+  border-top: 1px solid var(--line);
+  padding: 18px 23px 22px;
+}
+
+.reconciliation-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reconciliation-loading p {
+  margin: 0;
+}
+
+.reconciliation-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line);
+  border-top-color: var(--purple);
+  border-radius: 50%;
+  animation: reconciliation-spin 0.8s linear infinite;
+}
+
+@keyframes reconciliation-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reconciliation-spinner {
+    animation: none;
+    border-top-color: var(--line);
+    border-right-color: var(--purple);
+  }
+}
+
+.reconciliation-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid #f0c6cb;
+  border-left: 4px solid #b43d4b;
+  border-radius: 8px;
+  background: #fff4f5;
+  color: #8f2f3b;
+  font-size: 12px;
+}
+
+.reconciliation-error p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
+.reconciliation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0 0 16px;
+  font-size: 11px;
+}
+
+.reconciliation-meta dt {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.reconciliation-meta dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.reconciliation-assets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 14px;
+}
+
+.reconciliation-asset {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  /* Long exact amounts scroll inside the card instead of being clipped. */
+  overflow-x: auto;
+}
+
+.reconciliation-asset-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reconciliation-asset-head h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font:
+    800 15px Manrope,
+    sans-serif;
+}
+
+.reconciliation-issuer {
+  color: var(--muted);
+  font: 600 10px monospace;
+}
+
+.reconciliation-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.reconciliation-table th,
+.reconciliation-table td {
+  padding: 8px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.reconciliation-table thead th {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.reconciliation-table td {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reconciliation-table td:last-child,
+.reconciliation-table thead th:last-child {
+  text-align: right;
+}
+
+.reconciliation-table tbody th {
+  border-top: 0;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+.reconciliation-table .is-recorded th,
+.reconciliation-table .is-recorded td {
+  font-weight: 800;
+}
+
+.reconciliation-table .is-verified th {
+  color: #14815e;
+}
+
+.reconciliation-table .needs-review th,
+.reconciliation-table .needs-review td {
+  color: #a3511f;
+  font-weight: 700;
+}
+
+.reconciliation-table .is-breakdown th {
+  padding-left: 30px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.reconciliation-table .is-breakdown td {
+  color: var(--muted);
+}
+
+.reconciliation-table .is-voided th,
+.reconciliation-table .is-voided td {
+  color: var(--muted);
+  font-style: italic;
+  border-bottom: 0;
+}
+
+.reconciliation-note {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.app.dark .reconciliation-error {
+  background: #3a1f26;
+  border-color: #6b2f39;
+  color: #ffc9cf;
+}
+
+.app.dark .reconciliation-table .is-verified th {
+  color: #6fd6b0;
+}
+
+.app.dark .reconciliation-table .needs-review th,
+.app.dark .reconciliation-table .needs-review td {
+  color: #ffb27d;
+}

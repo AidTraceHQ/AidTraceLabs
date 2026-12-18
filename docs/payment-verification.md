@@ -6,6 +6,7 @@ This page describes what AidTrace's payment verification does, which outcomes it
 
 - **AidTrace does not execute payments.** It never signs, submits, holds, or releases funds. A payment is made outside AidTrace with a Stellar wallet. AidTrace only records the details and checks them afterward.
 - **Verification is not delivery.** `VERIFIED` means a successful Stellar transaction contains a payment that matches the recorded details. It does not prove who controlled the recipient wallet, that the beneficiary received or used the aid, or that goods or services were delivered.
+- **One transaction is one payment.** A transaction reference (network and hash) can belong to only one active record. A reused reference is reported as `duplicate` and never becomes `verified`.
 - **A transaction hash alone never produces `VERIFIED`.** A hash only tells AidTrace which transaction to look up. The status is `verified` only when that transaction exists on the selected network, succeeded, and one payment operation in it matches the recorded organization wallet, recipient wallet, amount, asset, and issuer.
 - Verification reads the selected network's Horizon endpoint (testnet or mainnet). A hash is looked up only on the network chosen for the record; a testnet payment never verifies a mainnet record, or the reverse.
 
@@ -27,7 +28,7 @@ Matching is all-or-nothing on one operation. Fields matching across different op
 
 ## Outcomes
 
-A record's status is the status of its latest check, except that a voided record always shows `voided`. The check statuses are `verified`, `mismatch`, `not-found`, `unverified`, and `pending`.
+A record's status is the status of its latest check, except that a voided record always shows `voided`. The check statuses are `verified`, `mismatch`, `not-found`, `unverified`, `pending`, and `duplicate`.
 
 ### `verified`
 
@@ -75,6 +76,19 @@ The result also shows the closest operation (highest number of matching fields) 
 
 **What to do:** `pending` is not a failure of the payment. Request verification again after a short wait; scheduled re-checks also pick it up. If it persists, ask the operator to check the Horizon configuration (`HORIZON_TESTNET_URL`, `HORIZON_MAINNET_URL`). For transactions over the operation limit, AidTrace cannot verify them, so keep supporting evidence outside AidTrace.
 
+### `duplicate`
+
+**Meaning:** Another active (not voided) record already holds the same transaction reference, that is, the same network and hash. One transaction cannot be counted as several payments, so the check stops before Horizon is read and the record is never `verified`. The result's reason and only difference is `This transaction reference is already recorded for another payment on the selected network.` It does not say which record or organization holds the reference.
+
+Two layers produce this outcome:
+
+- The database constraint `UNIQUE (network, tx_hash)` (migration 002) stays in place. Creating or editing a record onto a reference that another record already holds, voided or not, is rejected with `409`, `"code": "duplicate_reference"` and `"status": "duplicate"`, and nothing is saved.
+- The verifier also asks, before every check, whether another active record holds the reference. This protects databases where the constraint is missing, and it is required by every caller of `checkTransaction` (record create, edit, manual verify and scheduled re-checks).
+
+The same hash on testnet and on mainnet is two different references. Each record is checked only on its own network and neither is a duplicate of the other.
+
+**What to do:** Check the hash. If the payment belongs to the other record, this record is a second entry for the same payment: void it with a reason. If this record is the right one, void the other record or correct its hash; the next check then runs normally. `duplicate` is not cached, so a re-check runs immediately. If the lookup itself fails, the result is `pending`, not `verified`.
+
 ### `voided`
 
 **Meaning:** The record was voided with a reason by its organization or an admin. Voiding does not delete it and does not reverse any payment. Later checks keep the record `voided` while still storing the result in history.
@@ -86,6 +100,38 @@ The result also shows the closest operation (highest number of matching fields) 
 - **Manual:** `POST /api/records/:id/verify` (any signed-in user, with CSRF). It is limited to 30 requests per minute per wallet and returns the stored record if a `verified` or `mismatch` result is less than one hour old.
 - **Scheduled:** `npm run records:reverify` re-checks non-voided records with a hash whose latest check is more than 24 hours old, up to 50 records and two minutes per run. `pending` and `not-found` results are therefore retried on that schedule even if nobody clicks anything.
 - **After edits:** Editing a record records a new `pending`/`unverified` entry and re-runs the check immediately.
+- **Reconciliation:** `POST /api/records/:id/reconcile` (see [Reconciliation](#reconciliation)).
+
+## Reconciliation
+
+Reconciliation lets the record's organization (or an admin) confirm a payment from its own statement or wallet history. It is implemented in `server/disbursement-verification.ts` and reuses the Horizon check above; it does not execute, release or retry payments.
+
+1. **Schema.** The request must carry the selected `network`, the `txHash`, and the complete payment details: `recipientAddress`, `amount`, `asset`, and `assetIssuer` for non-`XLM` assets. Unknown fields, non-object bodies and over-long fields are rejected before parsing. A hash on its own is rejected with `400`.
+2. **Rate limits.** The database-backed limiter allows 10 requests per wallet per minute, counted before validation so malformed floods use the same budget, and 5 authorized, well-formed requests per record per minute, counted before the comparison with the record. Wallet keys are HMAC pseudonyms keyed by `PSEUDONYM_SECRET`, so the stored limiter keys cannot be matched to a wallet by hashing known addresses.
+3. **Comparison with the record.** The submitted network, hash, recipient, amount, asset and issuer must equal the record's. Any difference returns `409` listing the differing field names. A reference is never looked up on a network other than the record's.
+4. **Check.** Only then does AidTrace run the verifier. As a second guard, a `verified` result stands only when its evidence names the same network, reference, source, destination, amount, asset and issuer; otherwise it is stored as `mismatch` with the difference `Verification evidence did not cover every payment detail; a transaction reference alone cannot verify a payment.`
+5. **Storage and audit.** The result is added to the record's history and audited as `record_reconciliation_checked` with only the status, network and ledger as metadata. A `verified` or `mismatch` result under an hour old is reused (`cached: true`) without a new result or audit event.
+
+A rejected request (`400`, `401`, `403`, `404`, `409` or `429`) stores no verification result, changes no record status, writes no audit event and makes no Horizon request.
+
+## Batch reconciliation summaries
+
+`GET /api/batches/:id/reconciliation` (implemented in `server/reconciliation.ts`) totals the records linked to one disbursement batch. It reads the statuses the verifier stored and never runs, changes or replaces a check.
+
+- **Scope.** Only records linked to the batch through `disbursement_batch_records`, for the batch's own organization and network, are counted. An optional `asset` (with `assetIssuer` for non-`XLM` assets) narrows the scope. Filters and totals are built from one shared scope, so a filtered summary is exactly the matching entry of the unfiltered one.
+- **Per asset.** Totals are kept per asset code and issuer. Different assets, including the same code from different issuers, are never added together.
+- **Exact units.** Amounts are summed as integers in stroops and returned as `amountStroops` strings, with `amount` as the decimal form. Sums stay exact beyond the largest single Stellar amount.
+- **Categories.** `verified` counts records whose status is `verified` and that carry a transaction reference. `unresolved` counts `mismatch`, `not-found`, `unverified`, `pending` and `duplicate`, with a total for each. A `verified` status without a reference, or an unknown status, counts as unresolved. `recorded` is verified plus unresolved. `voided` records are reported separately and are not part of `recorded`.
+- **Not delivery.** The totals describe payments recorded and checked. A verified amount is not proof that aid was delivered or used, and the summary reports no delivery figure (`deliveryReported: false`).
+- **Access.** The batch's organization (as the session's active organization) and admins can read a summary. Anyone else gets the same `404` as for a missing batch.
+
+### In the app
+
+The **Batch Reconciliation** tab (`src/disbursements/ReconciliationPanel.tsx`) is shown to admins and to wallets with an active organization. Enter a batch ID to see one card per asset with separate **Recorded**, **Verified on-chain** and **Unresolved** rows, a row for each unresolved status that has records, and a **Voided, not in recorded** row. A card that has unresolved records says how many need review in text, not only in colour. Amounts are shown from the server's exact values with no rounding.
+
+The panel has idle, loading, empty and error states. Loading, loaded and empty results are announced through a polite live region, errors use an alert with a **Try again** button, and the results area is marked busy while loading. The panel shows no delivery count and repeats that verified payments are not proof of delivery. It only displays stored results; it never runs a check or moves funds.
+
+Screenshots: [mixed statuses](screenshots/reconciliation-mixed-statuses.png), [dark mode](screenshots/reconciliation-mixed-statuses-dark.png), [idle](screenshots/reconciliation-idle.png), [loading](screenshots/reconciliation-loading.png), [empty](screenshots/reconciliation-empty.png), [error](screenshots/reconciliation-error.png).
 
 ## Re-checks and history
 
@@ -98,7 +144,7 @@ Every check is stored as a row in the record's verification history; earlier res
 - **Multiple payments:** a transaction may contain several payments; verification succeeds if any one of them matches.
 - **Amounts:** up to 7 decimal places, positive, and no larger than the maximum Stellar amount. Anything else is rejected when the record is saved.
 - **Assets:** codes are 1 to 12 letters or digits. Non-`XLM` assets need an issuer address; `XLM` must not have one.
-- **Hash format:** 64 hexadecimal characters, stored lowercase. A hash can belong to only one record per network.
+- **Hash format:** 64 hexadecimal characters, stored lowercase. A hash can belong to only one record per network; a reused reference is reported as `duplicate`.
 - **Operation limit:** up to 20 pages of 200 operations (4,000) are read; larger transactions end as `pending`.
 - **Response size and time:** each Horizon response is limited to 1 MiB and 10 seconds.
 - **Memos:** a memo (`text`, `id`, `hash`, `return`) is stored as evidence, truncated to 128 characters with NUL characters removed. It is **never** used for matching and does not change the outcome.

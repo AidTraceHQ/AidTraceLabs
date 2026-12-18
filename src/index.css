@@ -500,7 +500,8 @@ td small.subcell {
   background: #e8f8f1;
   color: #14815e;
 }
-.status.mismatch {
+.status.mismatch,
+.status.duplicate {
   background: #fff0e6;
   color: #b95c2c;
 }
@@ -984,7 +985,8 @@ td small.subcell {
 .dark .status.verified {
   background: #17382e;
 }
-.dark .status.mismatch {
+.dark .status.mismatch,
+.dark .status.duplicate {
   background: #452f25;
 }
 .dark .status.not-found {

@@ -12,7 +12,7 @@ export type AidPayment = {
 };
 
 export type Verification = {
-  status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending';
+  status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'duplicate';
   checkedAt: string;
   // Network and transaction reference the result was checked against. Absent on results
   // stored before they were persisted.
@@ -244,12 +244,31 @@ function incompletePaymentReason(record: AidPayment): string | null {
 }
 
 /**
+ * Answers whether another active (non-voided) record already claims this transaction reference
+ * on this network. It returns only a boolean, so no other record, and no other tenant's data,
+ * ever reaches the verifier or its result.
+ */
+export type ReferenceClaimCheck = (reference: {
+  network: Network;
+  txHash: string;
+}) => Promise<boolean>;
+
+export type CheckOptions = {
+  signal?: AbortSignal;
+  /** Required so that no caller can verify a payment without the duplicate-reference guard. */
+  isReferenceClaimedElsewhere: ReferenceClaimCheck;
+};
+
+export const DUPLICATE_REFERENCE_REASON =
+  'This transaction reference is already recorded for another payment on the selected network.';
+
+/**
  * Checks a payment and stamps the result with the network and transaction reference it was
  * checked against, so every stored result is self-describing.
  */
 export async function checkTransaction(
   record: AidPayment,
-  options: { signal?: AbortSignal } = {},
+  options: CheckOptions,
 ): Promise<Verification> {
   const result = await runCheck(record, options);
   if (isNetwork(record.network)) result.network = record.network;
@@ -257,10 +276,7 @@ export async function checkTransaction(
   return result;
 }
 
-async function runCheck(
-  record: AidPayment,
-  options: { signal?: AbortSignal },
-): Promise<Verification> {
+async function runCheck(record: AidPayment, options: CheckOptions): Promise<Verification> {
   const checkedAt = new Date().toISOString();
   if (!record.txHash) {
     return {
@@ -273,6 +289,34 @@ async function runCheck(
   const incomplete = incompletePaymentReason(record);
   if (incomplete) {
     return { status: 'unverified', checkedAt, differences: [], reason: incomplete };
+  }
+  // One transaction is one payment: a reference another active record already claims on this
+  // network is reported as a duplicate and never reaches Horizon, so it cannot become verified.
+  // The lookup failing is not evidence of uniqueness, so it fails closed as pending.
+  let claimedElsewhere: unknown;
+  try {
+    claimedElsewhere = await options.isReferenceClaimedElsewhere({
+      network: record.network,
+      txHash: record.txHash.toLowerCase(),
+    });
+  } catch {
+    claimedElsewhere = undefined;
+  }
+  if (claimedElsewhere !== true && claimedElsewhere !== false) {
+    return {
+      status: 'pending',
+      checkedAt,
+      differences: [],
+      reason: 'Could not confirm that the transaction reference is unique. Retry verification.',
+    };
+  }
+  if (claimedElsewhere) {
+    return {
+      status: 'duplicate',
+      checkedAt,
+      differences: [DUPLICATE_REFERENCE_REASON],
+      reason: DUPLICATE_REFERENCE_REASON,
+    };
   }
   let base: URL;
   try {
