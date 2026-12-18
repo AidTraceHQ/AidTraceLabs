@@ -105,4 +105,4 @@ Every check is stored as a row in the record's verification history; earlier res
 - **Privacy:** public views without recipient consent withhold the hash, wallet, and details such as destination, ledger, explorer link and memo. The status is still shown.
 - **Point in time:** a result reflects what Horizon reported when it was checked. It is not a guarantee about later events.
 
-See also [architecture](architecture.md), [API routes](api.md), and [security](security.md).
+See also [architecture](architecture.md), [API routes](api.md), [security](security.md), and [delivery reporting and acknowledgement](delivery-and-acknowledgement.md).
