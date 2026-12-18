@@ -142,6 +142,12 @@ Migration 018 creates organization-owned programmes and batches. A composite for
 
 Batch-record links use composite foreign keys to require both the batch and aid record to match the link's organization and network. An aid record can belong to at most one batch. `disbursement_batch_totals` is a view that calculates record counts and exact stroop totals from linked records, grouped by asset code and issuer; totals are not stored on the batch. The schema only groups and summarizes existing aid records: it does not submit payments or release funds.
 
+### `programme_publication_events`
+
+Migration 028 records programme publication as an append-only event log (`server/programme-publication.ts`). Each row has `programme_id` and `organization_wallet` (composite foreign key to `programmes`), a per-programme `version` (unique with `programme_id`), `action` (`published` or `withdrawn`), `public_snapshot_json`, `reason`, `actor_wallet` (foreign key to `users`), and `created_at`. A published row must carry a snapshot; a withdrawn row must carry a reason and no snapshot. A trigger rejects every `UPDATE` and `DELETE`, and the runtime role is granted only `SELECT` and `INSERT`.
+
+Publishing locks the programme row, takes the next version, and stores an allowlisted snapshot: programme id and name, organization wallet and name, and `moneySent` totals of verified, non-voided payments linked through non-cancelled batches, grouped by network and asset. `aidDelivered` is always `null` because delivery is not recorded, and it is never derived from payments. The public route serves the latest event only when it is `published`; a withdrawal hides the programme without deleting any earlier version. Each publish or withdraw also writes a `programme_published` or `programme_withdrawn` audit event with the actor, programme, version, and reason.
+
 ### `verification_results`
 
 | Column                   | Type          | Constraint/default                                                                |
