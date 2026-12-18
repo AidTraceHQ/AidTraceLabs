@@ -45,3 +45,13 @@ Run `npm run dev` with a screen reader on (VoiceOver, NVDA, or JAWS). Sign in wi
 - [ ] In the record details dialog, activate "Verify". The screen reader announces "Verification: Checking…" and then "Verification: <result>" (for example "Verified on-chain"), without moving focus.
 - [ ] The completion toast does not cause a duplicate or conflicting announcement that drowns out the result.
 - [ ] Typing in other fields or re-rendering the page repeats no announcement.
+
+## Batch reconciliation panel
+
+- [ ] As an organization wallet, the **Batch Reconciliation** tab appears; as a donor or beneficiary wallet without an active organization, it does not.
+- [ ] Submitting a batch ID announces "Loading reconciliation…" once, then the loaded result, with a screen reader running.
+- [ ] Recorded, verified and unresolved amounts appear on separate rows per asset; voided records are on their own row and not in recorded.
+- [ ] An asset with unresolved records reads "N of M need review" without relying on colour.
+- [ ] An unknown batch ID, or another organization's batch, shows the alert "No batch with that ID is available to your organization." with a working **Try again** button.
+- [ ] A batch with no linked records shows "No linked records".
+- [ ] No delivery count appears anywhere in the panel.

@@ -21,6 +21,7 @@ import {
   OrganizationSwitcher,
   type OrganizationOption,
 } from './organizations/OrganizationSwitcher';
+import { BatchReconciliationSection } from './disbursements/ReconciliationPanel';
 import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
@@ -284,9 +285,9 @@ function useDialogFocus(
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [network, setNetwork] = useState<Network>(readNetworkPreference);
-  const [page, setPage] = useState<'transparency' | 'activity' | 'beneficiary' | 'admin'>(
-    'transparency',
-  );
+  const [page, setPage] = useState<
+    'transparency' | 'activity' | 'beneficiary' | 'reconciliation' | 'admin'
+  >('transparency');
   const [records, setRecords] = useState<AidRecord[]>([]);
   const [organizationOptions, setOrganizationOptions] = useState<string[]>([]);
   const [authorizedOrganizations, setAuthorizedOrganizations] = useState<OrganizationOption[]>([]);
@@ -1624,6 +1625,14 @@ export default function App() {
               Beneficiary Records
             </button>
           )}
+          {canManageRecords && (
+            <button
+              className={`tab${page === 'reconciliation' ? ' active' : ''}`}
+              onClick={() => setPage('reconciliation')}
+            >
+              Batch Reconciliation
+            </button>
+          )}
           {session?.role === 'admin' && (
             <button
               className={`tab${page === 'admin' ? ' active' : ''}`}
@@ -2127,6 +2136,8 @@ export default function App() {
               )}
             </section>
           )}
+
+        {page === 'reconciliation' && canManageRecords && <BatchReconciliationSection />}
 
         {page === 'admin' && session?.role === 'admin' && (
           <section className="panel admin-panel">

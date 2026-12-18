@@ -125,6 +125,14 @@ A rejected request (`400`, `401`, `403`, `404`, `409` or `429`) stores no verifi
 - **Not delivery.** The totals describe payments recorded and checked. A verified amount is not proof that aid was delivered or used, and the summary reports no delivery figure (`deliveryReported: false`).
 - **Access.** The batch's organization (as the session's active organization) and admins can read a summary. Anyone else gets the same `404` as for a missing batch.
 
+### In the app
+
+The **Batch Reconciliation** tab (`src/disbursements/ReconciliationPanel.tsx`) is shown to admins and to wallets with an active organization. Enter a batch ID to see one card per asset with separate **Recorded**, **Verified on-chain** and **Unresolved** rows, a row for each unresolved status that has records, and a **Voided, not in recorded** row. A card that has unresolved records says how many need review in text, not only in colour. Amounts are shown from the server's exact values with no rounding.
+
+The panel has idle, loading, empty and error states. Loading, loaded and empty results are announced through a polite live region, errors use an alert with a **Try again** button, and the results area is marked busy while loading. The panel shows no delivery count and repeats that verified payments are not proof of delivery. It only displays stored results; it never runs a check or moves funds.
+
+Screenshots: [mixed statuses](screenshots/reconciliation-mixed-statuses.png), [dark mode](screenshots/reconciliation-mixed-statuses-dark.png), [idle](screenshots/reconciliation-idle.png), [loading](screenshots/reconciliation-loading.png), [empty](screenshots/reconciliation-empty.png), [error](screenshots/reconciliation-error.png).
+
 ## Re-checks and history
 
 Every check is stored as a row in the record's verification history; earlier results are not overwritten. The record shows its latest result: status, check time, differences, reason, ledger, transaction time, matched source, destination, amount, asset, issuer, and a Stellar explorer link. Verification checks do not change the record's `version`.
