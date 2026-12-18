@@ -5,6 +5,7 @@ import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { recordsRouter } from './records.js';
 import { databaseUnavailableResponse } from './database-errors.js';
+import { checkReadiness } from './db.js';
 
 const app = express();
 
@@ -20,6 +21,28 @@ app.use(recordsRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
   response.set('Cache-Control', 'no-store').json({ ok: true, service: 'aidtrace-wallet-api' });
+});
+
+// Schema-aware readiness probe.
+// Returns 200 { ok: true, version } when the database is reachable and the
+// latest applied migration is at least the version this build requires.
+// Returns 503 { ok: false, status, version } otherwise so deployment probes
+// and load-balancer health checks can distinguish a live-but-not-ready
+// process from a fully healthy one. Never exposes connection strings or row
+// data — only the latest applied migration identifier.
+app.get('/api/_ready', publicReadIpRateLimit, async (_request, response) => {
+  const result = await checkReadiness();
+  if (result.ready) {
+    response
+      .set('Cache-Control', 'no-store')
+      .status(200)
+      .json({ ok: true, version: result.version });
+  } else {
+    response
+      .set('Cache-Control', 'no-store')
+      .status(503)
+      .json({ ok: false, status: result.status, version: result.version });
+  }
 });
 
 app.use((_request, response) => {
