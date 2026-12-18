@@ -1675,4 +1675,4 @@ router.get('/api/audit', noStore, async (request, response) => {
   );
 });
 
-export { router as recordsRouter, validateRecord, amountToStroops, stroopsToAmount };
+export { router as recordsRouter, validateRecord, amountToStroops, stroopsToAmount, authorize };

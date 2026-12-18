@@ -1,6 +1,9 @@
 import './environment.js';
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 
+/** The part of `pg.Pool` that transactional helpers need; lets callers pass a schema-scoped pool. */
+export type TransactionPool = Pick<Pool, 'connect'>;
+
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -39,8 +42,11 @@ export function query<Row extends QueryResultRow = QueryResultRow>(
   return pool.query<Row>(text, values);
 }
 
-export async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+export async function withTransaction<T>(
+  work: (client: PoolClient) => Promise<T>,
+  database: TransactionPool = pool,
+): Promise<T> {
+  const client = await database.connect();
   let broken: Error | undefined;
   try {
     await client.query('BEGIN');

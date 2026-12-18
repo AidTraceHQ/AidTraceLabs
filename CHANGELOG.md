@@ -11,6 +11,7 @@ All notable changes to AidTrace are documented here. This changelog follows [Kee
 - Public transparency and beneficiary record views with consent-aware data projection.
 - Automated API, verification, utility, and frontend tests.
 - Repository contribution, security, and community guidance.
+- Auditable milestone workflow: an explicit transition table (invalid transitions return 409), independent review before a reported deliverable is verified, separate committed/approved/allocated/disbursed amounts with append-only corrections, and an audit event with actor and time for every change.
 
 ### Known limitations
 
