@@ -21,6 +21,7 @@ import { pool, withTransaction } from './db.js';
 import {
   appendFundingCommitmentAmendment,
   createFundingCommitmentHistory,
+  fundingBudgetViolations,
   fundingCommitmentAmountFields,
   getCurrentFundingCommitment,
   type FundingCommitmentAmendment,
@@ -388,6 +389,21 @@ export function evaluateFundingAmendment(
   );
   if (unchanged.length) {
     return denied(409, `The amendment does not change ${unchanged.join(', ')}.`);
+  }
+  const violations = fundingBudgetViolations({ ...current, ...changes });
+  if (violations.length) {
+    return denied(
+      409,
+      'Over budget: ' +
+        violations
+          .map(
+            (violation) =>
+              `${violation.field} ${formatAmount(violation.amount)} exceeds ` +
+              `${violation.limit} ${formatAmount(violation.limitAmount)}`,
+          )
+          .join('; ') +
+        '.',
+    );
   }
   return allowed(Object.freeze({ changes: Object.freeze(changes), reason }));
 }

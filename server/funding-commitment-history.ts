@@ -30,6 +30,46 @@ export type CurrentFundingCommitment = FundingCommitmentAmounts & Readonly<{ ver
 
 const amountFieldSet = new Set<string>(fundingCommitmentAmountFields);
 
+/**
+ * Budget invariants between funding stages. Each stage is capped by the stage before it: an
+ * approval cannot exceed what was committed, an allocation cannot exceed the approved budget, and
+ * a disbursement cannot exceed what was allocated. The stages stay separate figures; only their
+ * ordering is checked.
+ */
+export const fundingBudgetLimits: readonly Readonly<{
+  field: FundingCommitmentAmountField;
+  limit: FundingCommitmentAmountField;
+}>[] = Object.freeze([
+  Object.freeze({ field: 'approvedAmount', limit: 'committedAmount' }),
+  Object.freeze({ field: 'allocatedAmount', limit: 'approvedAmount' }),
+  Object.freeze({ field: 'disbursedAmount', limit: 'allocatedAmount' }),
+] as const);
+
+export type FundingBudgetViolation = Readonly<{
+  field: FundingCommitmentAmountField;
+  limit: FundingCommitmentAmountField;
+  amount: number;
+  limitAmount: number;
+}>;
+
+/** Lists every stage that exceeds the stage it is capped by. Empty when the amounts are valid. */
+export function fundingBudgetViolations(
+  amounts: FundingCommitmentAmounts,
+): readonly FundingBudgetViolation[] {
+  return fundingBudgetLimits
+    .filter(({ field, limit }) => amounts[field] > amounts[limit])
+    .map(({ field, limit }) =>
+      Object.freeze({ field, limit, amount: amounts[field], limitAmount: amounts[limit] }),
+    );
+}
+
+function assertWithinBudget(amounts: FundingCommitmentAmounts): void {
+  const [violation] = fundingBudgetViolations(amounts);
+  if (violation) {
+    throw new Error(`Funding commitment ${violation.field} exceeds ${violation.limit}.`);
+  }
+}
+
 function isAmountField(field: string): field is FundingCommitmentAmountField {
   return amountFieldSet.has(field);
 }
@@ -111,6 +151,7 @@ export function createFundingCommitmentHistory(input: {
   reason: string;
 }): FundingCommitmentHistory {
   const amounts = normalizeAmounts(input.amounts);
+  assertWithinBudget(amounts);
   const initialAmendment = createAmendment(1, {
     actor: input.actor,
     amendedAt: input.amendedAt,
@@ -179,6 +220,7 @@ export function appendFundingCommitmentAmendment(
       throw new Error(`Funding commitment amendment does not change ${field}.`);
     }
   }
+  assertWithinBudget({ ...current, ...amendment.changedFields });
 
   return Object.freeze([...history, amendment]);
 }

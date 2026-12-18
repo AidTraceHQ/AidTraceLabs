@@ -683,11 +683,11 @@ describe('milestone workflow API', () => {
 
   it('does not let a reviewer who acted for the organization review the same milestone', async () => {
     const id = await createMilestone();
-    // The admin records an allocation for the organization, which makes it a party to the work.
+    // The admin corrects the commitment for the organization, which makes it a party to the work.
     expect(
       (
         await post(reviewer, `/api/milestones/${id}/funding-amendments`, {
-          changes: { allocatedAmount: '100' },
+          changes: { committedAmount: '1600' },
           reason: 'Recorded for the organization',
         })
       ).status,
