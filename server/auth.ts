@@ -13,6 +13,7 @@ type Session = {
   address: string;
   network: Network;
   role: Role;
+  activeOrganization: string | null;
   csrfTokenHash: string;
   expiresAt: Date;
 };
@@ -117,14 +118,26 @@ async function getSession(
     address: string;
     network: Network;
     role: Role | null;
+    active_organization_wallet: string | null;
     csrf_token_hash: string;
     expires_at: Date;
     last_seen_at: Date | null;
   }>(
-    `SELECT s.wallet_address AS address, s.network, r.role, s.csrf_token_hash, s.expires_at,
-            s.last_seen_at
+    `SELECT s.wallet_address AS address, s.network, r.role,
+            CASE
+              WHEN s.active_organization_wallet IS NOT NULL
+                   AND (r.role = 'admin' OR m.member_wallet IS NOT NULL
+                        OR (r.role = 'organization' AND s.active_organization_wallet = s.wallet_address))
+                THEN s.active_organization_wallet
+              WHEN r.role = 'organization' THEN s.wallet_address
+              ELSE NULL
+            END AS active_organization_wallet,
+            s.csrf_token_hash, s.expires_at, s.last_seen_at
      FROM sessions s
      LEFT JOIN wallet_roles r ON r.wallet_address = s.wallet_address
+     LEFT JOIN organization_memberships m
+       ON m.organization_wallet = s.active_organization_wallet
+      AND m.member_wallet = s.wallet_address
      WHERE s.session_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`,
     [sessionHash],
   );
@@ -142,6 +155,7 @@ async function getSession(
     address: row.address,
     network: row.network,
     role: row.role || 'donor',
+    activeOrganization: row.active_organization_wallet,
     csrfTokenHash: row.csrf_token_hash,
     expiresAt: row.expires_at,
   };
@@ -345,7 +359,14 @@ router.post('/api/auth/verify', noStore, async (request, response) => {
   }
   setSessionCookie(response, token);
   response.status(200).json({
-    session: { address, network, role, csrfToken, expiresAt: expiresAt.toISOString() },
+    session: {
+      address,
+      network,
+      role,
+      activeOrganization: null,
+      csrfToken,
+      expiresAt: expiresAt.toISOString(),
+    },
   });
 });
 
@@ -362,6 +383,7 @@ router.get('/api/me', noStore, (request, response) =>
         address: current.session.address,
         network: current.session.network,
         role: current.session.role,
+        activeOrganization: current.session.activeOrganization,
         csrfToken: current.csrfToken,
         expiresAt: current.session.expiresAt.toISOString(),
       },

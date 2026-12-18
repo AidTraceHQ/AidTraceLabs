@@ -2157,6 +2157,152 @@ integration('Database-backed wallet, records, and authorization flows', () => {
       });
     }, 60_000);
 
+    it('limits organization selection and record writes to explicit memberships', async () => {
+      const adminSession = await login(admin);
+      const organization = Keypair.random();
+      const secondOrganization = Keypair.random();
+      const member = Keypair.random();
+      const outsider = Keypair.random();
+      const recipient = Keypair.random();
+      wallets.add(recipient.publicKey());
+      await assignRole(adminSession, organization, 'organization');
+      await assignRole(adminSession, secondOrganization, 'organization');
+
+      for (const organizationWallet of [organization.publicKey(), secondOrganization.publicKey()]) {
+        const granted = await request(app)
+          .post('/api/admin/organization-memberships')
+          .set('Origin', origin)
+          .set('Cookie', adminSession.cookie)
+          .send({
+            csrfToken: adminSession.csrfToken,
+            organizationWallet,
+            memberWallet: member.publicKey(),
+          });
+        expect(granted.status).toBe(201);
+      }
+      await expectAuditEvent('organization_membership_granted', adminSession.address, {
+        subjectWallet: member.publicKey(),
+        metadata: { organizationWallet: secondOrganization.publicKey() },
+      });
+
+      const memberSession = await login(member);
+      const available = await request(app)
+        .get('/api/organizations')
+        .set('Cookie', memberSession.cookie);
+      expect(available.status).toBe(200);
+      expect(available.body.organizations).toEqual(
+        expect.arrayContaining([
+          {
+            walletAddress: organization.publicKey(),
+            displayName: expect.any(String),
+          },
+          {
+            walletAddress: secondOrganization.publicKey(),
+            displayName: expect.any(String),
+          },
+        ]),
+      );
+
+      const selected = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({
+          csrfToken: memberSession.csrfToken,
+          organizationWallet: organization.publicKey(),
+        });
+      expect(selected.status).toBe(200);
+      expect(selected.body.activeOrganization).toBe(organization.publicKey());
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(organization.publicKey());
+
+      const forbiddenSelection = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: outsider.publicKey() });
+      expect(forbiddenSelection.status).toBe(403);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(organization.publicKey());
+
+      const created = await createRecord(memberSession, recipient, 'Member-scoped record');
+      expect(created.status).toBe(201);
+      expect(created.body.record.organization).toBe(organization.publicKey());
+      expect(created.body.record.createdBy).toBe(member.publicKey());
+      const privateMemberView = await request(app)
+        .get('/api/records/' + created.body.record.id)
+        .set('Cookie', memberSession.cookie);
+      expect(privateMemberView.body.record.recipient).toBe('Confidential beneficiary');
+      expect(privateMemberView.body.record.recipientAddress).toBe(recipient.publicKey());
+
+      const selectedSecondOrganization = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({
+          csrfToken: memberSession.csrfToken,
+          organizationWallet: secondOrganization.publicKey(),
+        });
+      expect(selectedSecondOrganization.status).toBe(200);
+      const secondCreated = await createRecord(memberSession, recipient, 'Second scoped record');
+      expect(secondCreated.status).toBe(201);
+      expect(secondCreated.body.record.organization).toBe(secondOrganization.publicKey());
+
+      const outsiderSession = await login(outsider);
+      const publicView = await request(app).get('/api/records/' + created.body.record.id);
+      expect(publicView.body.record.recipient).toMatch(/^Beneficiary-/);
+      expect(publicView.body.record.recipientAddress).toBe('');
+      const deniedWrite = await createRecord(outsiderSession, Keypair.random(), 'Not authorized');
+      expect(deniedWrite.status).toBe(403);
+
+      const retainedSelection = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: outsider.publicKey() });
+      expect(retainedSelection.status).toBe(403);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBe(secondOrganization.publicKey());
+
+      const reselected = await request(app)
+        .post('/api/organizations/active')
+        .set('Origin', origin)
+        .set('Cookie', memberSession.cookie)
+        .send({ csrfToken: memberSession.csrfToken, organizationWallet: organization.publicKey() });
+      expect(reselected.status).toBe(200);
+      const revoked = await request(app)
+        .delete(
+          '/api/admin/organization-memberships/' +
+            encodeURIComponent(organization.publicKey()) +
+            '/' +
+            encodeURIComponent(member.publicKey()),
+        )
+        .set('Origin', origin)
+        .set('Cookie', adminSession.cookie)
+        .send({ csrfToken: adminSession.csrfToken });
+      expect(revoked.status).toBe(200);
+      expect(
+        (await request(app).get('/api/me').set('Cookie', memberSession.cookie)).body.session
+          .activeOrganization,
+      ).toBeNull();
+      const privateAfterRevocation = await request(app)
+        .get('/api/records/' + created.body.record.id)
+        .set('Cookie', memberSession.cookie);
+      expect(privateAfterRevocation.body.record.recipient).toMatch(/^Beneficiary-/);
+      const deniedAfterRevocation = await createRecord(
+        memberSession,
+        recipient,
+        'Revoked member write',
+      );
+      expect(deniedAfterRevocation.status).toBe(403);
+    });
+
     it.each([
       { name: 'remove/remove', a: 'remove', b: 'remove' },
       { name: 'demote/demote', a: 'demote', b: 'demote' },
