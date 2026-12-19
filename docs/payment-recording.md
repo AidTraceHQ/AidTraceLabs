@@ -31,4 +31,6 @@ that a hash with no matching payment operation remains `mismatch`, not `VERIFIED
 submission request is made.
 
 For comparison rules, verification outcomes, and operational limits, see
-[payment verification](payment-verification.md).
+[payment verification](payment-verification.md). For the funding stages a commitment tracks and the
+budget controls around them, see
+[funding lifecycle and budget controls](funding-lifecycle.md).
