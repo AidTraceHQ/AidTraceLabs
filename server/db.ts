@@ -39,8 +39,12 @@ export function query<Row extends QueryResultRow = QueryResultRow>(
   return pool.query<Row>(text, values);
 }
 
-export async function withTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+/** Runs `work` in one transaction on the shared pool, or on `database` when one is passed. */
+export async function withTransaction<T>(
+  work: (client: PoolClient) => Promise<T>,
+  database: Pool = pool,
+): Promise<T> {
+  const client = await database.connect();
   let broken: Error | undefined;
   try {
     await client.query('BEGIN');
