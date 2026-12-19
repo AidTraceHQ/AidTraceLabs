@@ -3,6 +3,14 @@
 - [ ] The favicon loads at `/favicon.svg` with no 404, and the page has `color-scheme` set to `"light dark"`.
 - [ ] With `npm run dev`, temporarily throw `new Error('boom')` during `App` render. Check that the page title stays intact and a styled fallback appears without error details or a stack trace. Remove the throw and activate “Reload page” to confirm the app renders normally.
 
+## Skip link (keyboard)
+
+Run `npm run dev`, load the app, and use only the keyboard.
+
+- [ ] Press Tab once from the page body: the "Skip to main content" link becomes visible and focused, and it does not shift the layout.
+- [ ] Press Enter: focus moves to the main region, and the next Tab continues inside the main content instead of restarting at the top bar.
+- [ ] With keyboard focus elsewhere, the skip link is not visible and does not consume layout space.
+
 ## Record form field errors
 
 Run `npm run dev`, connect a wallet with record permissions, and open "Add record".
