@@ -11,6 +11,8 @@ Thanks for considering a contribution. Keep changes focused, tested, and honest 
 5. Apply migrations with `npm run db:migrate`. Set `ADMIN_WALLET` to a Stellar public address before running `npm run db:seed-admin`.
 6. Start the API and frontend with `npm run dev` and run `npm run smoke` against the local stack to verify the health and transparency routes return `200`.
 
+For a fuller walkthrough of the local services, focused checks, and safe synthetic data, see [AidTrace 2.0 local development](docs/aidtrace-2-development.md).
+
 Do not commit `.env` files, database URLs, private keys, signed messages, cookies, or tokens. Never use a production database for tests. The test bootstrap rejects a test endpoint that matches the configured production host or runtime endpoint.
 
 ## Claiming work
@@ -46,6 +48,8 @@ Use concise Conventional Commit subjects, for example `fix: separate pseudonym s
 - `npm run check` runs all four gates.
 
 Database-backed tests need `TEST_DATABASE_URL` pointed at a dedicated disposable/test branch. Tests use Stellar Horizon mocks unless a test explicitly documents otherwise. Do not use real funds or production records.
+
+`tests/aidtrace-mvp-workflow.test.ts` is the deterministic donor-to-public-report journey. It needs no database or network: `tests/helpers/fake-storage.ts` replaces the pg pool with an in-memory fake that rejects any statement it does not know, and `tests/helpers/horizon-mock.ts` replaces `fetch` with a local Horizon double that rejects unexpected hosts. When a workflow module adds SQL, extend the fake; when delivery or acknowledgement stages land, add them to the journey as separate steps.
 
 ## Scope and evidence
 

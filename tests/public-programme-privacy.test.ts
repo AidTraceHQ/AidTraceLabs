@@ -125,6 +125,7 @@ function sessionAs(role: 'donor' | 'organization' | 'beneficiary' | 'admin', add
       address,
       network: 'testnet',
       role,
+      activeOrganization: role === 'organization' ? address : null,
       csrfTokenHash: 'csrf',
       expiresAt: new Date(Date.now() + 60_000),
     },

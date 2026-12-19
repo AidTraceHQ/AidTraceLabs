@@ -1,8 +1,7 @@
 /**
  * organization-context.ts
  *
- * Resolves the active organization for a request made by an authenticated wallet,
- * and enforces tenant-scoped access to private record data.
+ * Resolves the active organization for a request made by an authenticated wallet.
  *
  * Problem statement
  * -----------------
@@ -31,12 +30,6 @@
  *   const ctx = await resolveOrganizationContext(session.address, requestedOrgId, pool);
  *   if (ctx.error) { error(response, ctx.status, ctx.message); return; }
  *   // ctx.organizationWallet is the verified org wallet to use as organization_wallet FK
- *
- * Tenant access check (for read/write ownership enforcement)
- * ----------------------------------------------------------
- *   const owns = await isMemberOf(session.address, record.organization, pool);
- *   // owns === true  → this wallet is a DB-confirmed member of that org tenant
- *   // owns === false → cross-tenant access; deny with 403
  */
 
 import type { Pool } from 'pg';
@@ -209,14 +202,7 @@ export async function resolveOrganizationContext(
 /**
  * Returns true when `walletAddress` is a DB-confirmed member of `organizationWallet`.
  *
- * "Member" in the current single-membership model means the wallet has
- * role = 'organization' in wallet_roles AND its wallet_address equals the
- * organization's wallet_address in organizations.
- *
- * This is the tenant ownership predicate used by route handlers to enforce
- * cross-tenant isolation: a non-admin session must pass this check before
- * reading private data or mutating records owned by an organization.
- *
+ * Used by disbursements.ts to gate batch creation and record attachment.
  * Always returns false (not throws) for invalid addresses.
  */
 export async function isMemberOf(

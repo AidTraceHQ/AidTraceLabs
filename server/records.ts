@@ -5,7 +5,6 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { csrfMatches, getSession, rateLimit } from './auth.js';
 import { pool, withTransaction } from './db.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
-import { isMemberOf } from './organization-context.js';
 import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
@@ -431,6 +430,198 @@ async function authorize(
   return current;
 }
 
+router.get('/api/organizations', noStore, async (request, response) => {
+  const current = await authorize(request, response);
+  if (!current) return;
+  const organizations = await pool.query<{ wallet_address: string; display_name: string }>(
+    current.session.role === 'admin'
+      ? `SELECT wallet_address, display_name
+         FROM organizations
+         ORDER BY display_name, wallet_address`
+      : `SELECT o.wallet_address, o.display_name
+         FROM organizations o
+         WHERE (o.wallet_address = $1 AND $2 = 'organization')
+            OR EXISTS (
+              SELECT 1 FROM organization_memberships m
+              WHERE m.organization_wallet = o.wallet_address AND m.member_wallet = $1
+            )
+         ORDER BY o.display_name, o.wallet_address`,
+    current.session.role === 'admin' ? [] : [current.session.address, current.session.role],
+  );
+  response.json({
+    organizations: organizations.rows.map((organization) => ({
+      walletAddress: organization.wallet_address,
+      displayName: organization.display_name,
+    })),
+    activeOrganization: current.session.activeOrganization,
+  });
+});
+
+router.post('/api/organizations/active', noStore, async (request, response) => {
+  const current = await authorize(request, response, undefined, true);
+  if (!current) return;
+  const body = isObject(request.body) ? request.body : {};
+  const organizationWallet = body.organizationWallet;
+  if (organizationWallet !== null && !validAddress(organizationWallet)) {
+    error(response, 400, 'A valid organization wallet or null is required.');
+    return;
+  }
+  if (typeof organizationWallet === 'string') {
+    const membership = await pool.query(
+      `SELECT 1
+       FROM organizations o
+       WHERE o.wallet_address = $1
+         AND ($2 = 'admin'
+              OR ($2 = 'organization' AND o.wallet_address = $3)
+              OR EXISTS (
+                SELECT 1 FROM organization_memberships m
+                WHERE m.organization_wallet = o.wallet_address AND m.member_wallet = $3
+              ))`,
+      [organizationWallet, current.session.role, current.session.address],
+    );
+    if (membership.rowCount !== 1) {
+      error(response, 403, 'You are not a member of that organization.');
+      return;
+    }
+  }
+  const activeOrganization = typeof organizationWallet === 'string' ? organizationWallet : null;
+  if (activeOrganization !== current.session.activeOrganization) {
+    await withTransaction(async (client) => {
+      await client.query(
+        'UPDATE sessions SET active_organization_wallet = $2 WHERE session_hash = $1',
+        [current.session.sessionHash, activeOrganization],
+      );
+      await writeAudit(
+        client,
+        'organization_context_selected',
+        activeOrganization
+          ? 'Selected organization ' + activeOrganization + '.'
+          : 'Cleared the active organization.',
+        current.session.address,
+        undefined,
+        activeOrganization || undefined,
+        { organizationWallet: activeOrganization },
+      );
+    });
+  }
+  response.json({ activeOrganization });
+});
+
+router.get('/api/admin/organization-memberships', noStore, async (request, response) => {
+  const current = await authorize(request, response, ['admin']);
+  if (!current) return;
+  const memberships = await pool.query<{
+    organization_wallet: string;
+    organization_name: string;
+    member_wallet: string;
+    granted_by: string;
+    created_at: Date | string;
+  }>(
+    `SELECT m.organization_wallet, o.display_name AS organization_name,
+            m.member_wallet, m.granted_by, m.created_at
+     FROM organization_memberships m
+     JOIN organizations o ON o.wallet_address = m.organization_wallet
+     ORDER BY o.display_name, m.member_wallet`,
+  );
+  response.json({
+    memberships: memberships.rows.map((membership) => ({
+      organizationWallet: membership.organization_wallet,
+      organizationName: membership.organization_name,
+      memberWallet: membership.member_wallet,
+      grantedBy: membership.granted_by,
+      createdAt: timestamp(membership.created_at),
+    })),
+  });
+});
+
+router.post('/api/admin/organization-memberships', noStore, async (request, response) => {
+  const current = await authorize(request, response, ['admin'], true);
+  if (!current) return;
+  const body = isObject(request.body) ? request.body : {};
+  const organizationWallet = body.organizationWallet;
+  const memberWallet = body.memberWallet;
+  if (!validAddress(organizationWallet) || !validAddress(memberWallet)) {
+    error(response, 400, 'Valid organization and member wallet addresses are required.');
+    return;
+  }
+  const organization = await pool.query('SELECT 1 FROM organizations WHERE wallet_address = $1', [
+    organizationWallet,
+  ]);
+  if (organization.rowCount !== 1) {
+    error(response, 404, 'Organization not found.');
+    return;
+  }
+  await withTransaction(async (client) => {
+    await client.query(
+      'INSERT INTO users (wallet_address) VALUES ($1) ON CONFLICT (wallet_address) DO NOTHING',
+      [memberWallet],
+    );
+    const result = await client.query(
+      `INSERT INTO organization_memberships (organization_wallet, member_wallet, granted_by)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (organization_wallet, member_wallet) DO NOTHING
+       RETURNING organization_wallet`,
+      [organizationWallet, memberWallet, current.session.address],
+    );
+    if (result.rowCount === 1) {
+      await writeAudit(
+        client,
+        'organization_membership_granted',
+        'Granted organization membership to ' + memberWallet + '.',
+        current.session.address,
+        undefined,
+        memberWallet,
+        { organizationWallet },
+      );
+    }
+  });
+  response.status(201).json({ ok: true });
+});
+
+router.delete(
+  '/api/admin/organization-memberships/:organization/:member',
+  noStore,
+  async (request, response) => {
+    const current = await authorize(request, response, ['admin'], true);
+    if (!current) return;
+    const organizationWallet = Array.isArray(request.params.organization)
+      ? request.params.organization[0]
+      : request.params.organization;
+    const memberWallet = Array.isArray(request.params.member)
+      ? request.params.member[0]
+      : request.params.member;
+    if (!validAddress(organizationWallet) || !validAddress(memberWallet)) {
+      error(response, 400, 'Invalid organization or member wallet address.');
+      return;
+    }
+    const result = await withTransaction(async (client) => {
+      const deleted = await client.query(
+        `DELETE FROM organization_memberships
+         WHERE organization_wallet = $1 AND member_wallet = $2
+         RETURNING organization_wallet`,
+        [organizationWallet, memberWallet],
+      );
+      if (deleted.rowCount === 1) {
+        await writeAudit(
+          client,
+          'organization_membership_revoked',
+          'Revoked organization membership for ' + memberWallet + '.',
+          current.session.address,
+          undefined,
+          memberWallet,
+          { organizationWallet },
+        );
+      }
+      return deleted;
+    });
+    if (result.rowCount !== 1) {
+      error(response, 404, 'Organization membership not found.');
+      return;
+    }
+    response.json({ ok: true });
+  },
+);
+
 function readPage(
   request: Request,
   response: Response,
@@ -821,23 +1012,15 @@ async function transparencyHandler(request: Request, response: Response): Promis
        SELECT DISTINCT asset_code FROM aid_records ORDER BY asset_code
      ) AS assets`,
   );
-  // Build the public projection for each row. For organization-role sessions we confirm
-  // membership server-side via isMemberOf so that cross-tenant reads are denied even if
-  // the session address happens to match by coincidence.
-  const records = await Promise.all(
-    result.rows.map(async (row) => {
-      const record = mapRecord(row);
-      let mayViewPrivateData = false;
-      if (current) {
-        if (current.session.role === 'admin') {
-          mayViewPrivateData = true;
-        } else if (current.session.role === 'organization') {
-          mayViewPrivateData = await isMemberOf(current.session.address, record.organization, pool);
-        }
-      }
-      return mayViewPrivateData ? record : publicRecord(record, row.recipient_consent);
-    }),
-  );
+  // Build the public projection for each row using the session's active organization.
+  const records = result.rows.map((row) => {
+    const record = mapRecord(row);
+    const mayViewPrivateData =
+      current &&
+      (current.session.role === 'admin' ||
+        current.session.activeOrganization === record.organization);
+    return mayViewPrivateData ? record : publicRecord(record, row.recipient_consent);
+  });
   const summary = {
     byStatus: summaryResult.rows.map((row) => ({
       status: row.status,
@@ -877,24 +1060,12 @@ router.get('/api/records/:id', noStore, publicReadIpRateLimit, (request, respons
       return;
     }
     const current = await getSession(request);
-    // For organization-role sessions, confirm DB membership to deny cross-tenant detail reads.
-    let mayViewPrivateData = false;
-    if (current) {
-      if (current.session.role === 'admin') {
-        mayViewPrivateData = true;
-      } else if (current.session.role === 'organization') {
-        mayViewPrivateData = await isMemberOf(
-          current.session.address,
-          result.record.organization,
-          pool,
-        );
-      } else if (
-        current.session.role === 'beneficiary' &&
-        current.session.address === result.record.recipientAddress
-      ) {
-        mayViewPrivateData = true;
-      }
-    }
+    const mayViewPrivateData =
+      current &&
+      (current.session.role === 'admin' ||
+        current.session.activeOrganization === result.record.organization ||
+        (current.session.role === 'beneficiary' &&
+          current.session.address === result.record.recipientAddress));
     response.json({
       record: mayViewPrivateData ? result.record : publicRecord(result.record, result.consent),
     });
@@ -925,8 +1096,15 @@ router.get('/api/beneficiary', noStore, async (request, response) => {
 });
 
 router.post('/api/records', noStore, async (request, response) => {
-  const current = await authorize(request, response, ['organization', 'admin'], true);
+  const current = await authorize(request, response, undefined, true);
   if (!current) return;
+  const organizationWallet =
+    current.session.activeOrganization ??
+    (current.session.role === 'admin' ? current.session.address : null);
+  if (!organizationWallet) {
+    error(response, 403, forbiddenRoleMessage);
+    return;
+  }
   const recordInput = validateRecord(request.body);
   if (!recordInput) {
     error(
@@ -940,7 +1118,9 @@ router.post('/api/records', noStore, async (request, response) => {
   const initialStatus: RecordStatus = recordInput.txHash ? 'pending' : 'unverified';
   try {
     await withTransaction(async (client) => {
-      await ensureOrganization(client, current.session.address);
+      if (organizationWallet === current.session.address) {
+        await ensureOrganization(client, organizationWallet);
+      }
       await client.query(
         `INSERT INTO aid_records
            (id, organization_wallet, recipient_name, recipient_wallet, purpose, amount_stroops,
@@ -949,7 +1129,7 @@ router.post('/api/records', noStore, async (request, response) => {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
         [
           id,
-          current.session.address,
+          organizationWallet,
           recordInput.recipient,
           recordInput.recipientAddress,
           recordInput.purpose,
@@ -972,7 +1152,7 @@ router.post('/api/records', noStore, async (request, response) => {
         current.session.address,
         id,
         undefined,
-        { network: recordInput.network, status: initialStatus },
+        { network: recordInput.network, status: initialStatus, organizationWallet },
       );
     });
   } catch (writeError) {
@@ -1056,7 +1236,7 @@ router.post('/api/records/:id/verify', noStore, async (request, response) => {
 });
 
 router.put('/api/records/:id', noStore, async (request, response) => {
-  const current = await authorize(request, response, ['organization', 'admin'], true);
+  const current = await authorize(request, response, undefined, true);
   if (!current) return;
   const recordId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
   const existing = await getRecord(recordId || '');
@@ -1066,7 +1246,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
   }
   if (
     current.session.role !== 'admin' &&
-    !(await isMemberOf(current.session.address, existing.record.organization, pool))
+    existing.record.organization !== current.session.activeOrganization
   ) {
     error(response, 403, 'Organizations can edit only their own records.');
     return;
@@ -1181,7 +1361,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
 });
 
 router.post('/api/records/:id/void', noStore, async (request, response) => {
-  const current = await authorize(request, response, ['organization', 'admin'], true);
+  const current = await authorize(request, response, undefined, true);
   if (!current) return;
   const recordId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
   const existing = await getRecord(recordId || '');
@@ -1191,7 +1371,7 @@ router.post('/api/records/:id/void', noStore, async (request, response) => {
   }
   if (
     current.session.role !== 'admin' &&
-    !(await isMemberOf(current.session.address, existing.record.organization, pool))
+    existing.record.organization !== current.session.activeOrganization
   ) {
     error(response, 403, 'Organizations can void only their own records.');
     return;

@@ -14,7 +14,9 @@
  *          A record without consent is redacted regardless of the requesting session.
  *          A record with consent is shown in full on /api/transparency (public read).
  *   AC4 — Organization membership is enforced server-side
- *          isMemberOf() is called with the authenticated wallet address, not client input.
+ *          private-data gates and write ownership compare the record's organization
+ *          against the session's server-resolved activeOrganization, never against
+ *          client-supplied request data.
  *
  * Strategy: mock pool.query and getSession — no live database needed.
  * This matches the pattern used in public-programme-privacy.test.ts.
@@ -56,14 +58,17 @@ afterEach(() => {
   vi.mocked(getSession).mockResolvedValue(null);
 });
 
-/** Stub getSession to return an authenticated organization-role session. */
-function sessionAs(orgWallet: string) {
+/** Stub getSession to return an authenticated organization-role session.
+ * `activeOrg` defaults to the wallet itself; pass a different wallet (or null) to
+ * simulate a session whose active organization selection differs. */
+function sessionAs(orgWallet: string, activeOrg: string | null = orgWallet) {
   vi.mocked(getSession).mockResolvedValue({
     session: {
       sessionHash: 'hash',
       address: orgWallet,
       network: 'testnet',
       role: 'organization',
+      activeOrganization: activeOrg,
       csrfTokenHash,
       expiresAt: new Date(Date.now() + 60_000),
     },
@@ -80,6 +85,7 @@ function sessionAsAdmin(adminWallet: string) {
       address: adminWallet,
       network: 'testnet',
       role: 'admin',
+      activeOrganization: null,
       csrfTokenHash,
       expiresAt: new Date(Date.now() + 60_000),
     },
@@ -134,16 +140,11 @@ function makeRecordRow(ownerWallet: string, consent: boolean) {
 /**
  * Mock pool.query to serve transparency-endpoint queries.
  * `ownerWallet` is the org that owns the single record in the result set.
- * `sessionWallet` is the wallet currently logged in (used for isMemberOf check).
+ * The session's activeOrganization controls the private-data gate — no DB
+ * membership query is issued by records.ts on main's architecture.
  */
-function mockTransparencyQuery(ownerWallet: string, consent: boolean, sessionWallet?: string) {
+function mockTransparencyQuery(ownerWallet: string, consent: boolean) {
   vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
-    // isMemberOf query: check org membership for the session wallet
-    if (typeof sql === 'string' && sql.includes('SELECT EXISTS')) {
-      // Membership: session wallet is a member only of their own org
-      const isMember = sessionWallet !== undefined && sessionWallet === ownerWallet;
-      return { rows: [{ exists: isMember }], rowCount: 1 };
-    }
     if (typeof sql === 'string' && sql.includes('SELECT ARRAY(')) {
       return {
         rows: [{ organizations: [ownerWallet], assets: ['USDC'] }],
@@ -165,18 +166,12 @@ function mockTransparencyQuery(ownerWallet: string, consent: boolean, sessionWal
 
 /**
  * Mock pool.query to serve the GET /api/records/:id query.
- * Also handles the isMemberOf check for the session wallet.
  */
-function mockRecordDetailQuery(ownerWallet: string, consent: boolean, sessionWallet?: string) {
+function mockRecordDetailQuery(ownerWallet: string, consent: boolean) {
   vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
-    if (typeof sql === 'string' && sql.includes('SELECT EXISTS')) {
-      const isMember = sessionWallet !== undefined && sessionWallet === ownerWallet;
-      return { rows: [{ exists: isMember }], rowCount: 1 };
-    }
     if (typeof sql === 'string' && sql.includes('UPDATE sessions SET last_seen_at')) {
       return { rows: [], rowCount: 0 };
     }
-    // sessions + wallet_roles join (getSession)
     if (typeof sql === 'string' && sql.includes('FROM sessions s')) {
       return { rows: [], rowCount: 0 };
     }
@@ -184,24 +179,18 @@ function mockRecordDetailQuery(ownerWallet: string, consent: boolean, sessionWal
   }) as never);
 }
 
-/** Mock pool.query to simulate a write-path query (PUT / void). Handles isMemberOf. */
-function mockWriteQuery(ownerWallet: string, sessionWallet: string, rowCount: number) {
+/** Mock pool.query to simulate a write-path query (PUT / void). */
+function mockWriteQuery(ownerWallet: string, rowCount: number) {
   vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
-    if (typeof sql === 'string' && sql.includes('SELECT EXISTS')) {
-      const isMember = sessionWallet === ownerWallet;
-      return { rows: [{ exists: isMember }], rowCount: 1 };
-    }
     if (typeof sql === 'string' && sql.includes('UPDATE sessions SET last_seen_at')) {
       return { rows: [], rowCount: 0 };
     }
     if (typeof sql === 'string' && sql.includes('FROM sessions s')) {
       return { rows: [], rowCount: 0 };
     }
-    // rate_limits upsert
     if (typeof sql === 'string' && sql.includes('rate_limits')) {
       return { rows: [{ request_count: 1 }], rowCount: 1 };
     }
-    // the actual UPDATE / INSERT record row
     return { rows: [makeRecordRow(ownerWallet, false)], rowCount };
   }) as never);
 }
@@ -213,7 +202,7 @@ function mockWriteQuery(ownerWallet: string, sessionWallet: string, rowCount: nu
 describe('GET /api/transparency — tenant-scoped private data', () => {
   it('shows full private record to the owning org (Org-A session, Org-A record)', async () => {
     sessionAs(orgAWallet);
-    mockTransparencyQuery(orgAWallet, false, orgAWallet);
+    mockTransparencyQuery(orgAWallet, false);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -228,8 +217,7 @@ describe('GET /api/transparency — tenant-scoped private data', () => {
 
   it('returns the public (redacted) projection to Org-B session for an Org-A record', async () => {
     sessionAs(orgBWallet);
-    // sessionWallet is orgBWallet, ownerWallet is orgAWallet → isMemberOf returns false
-    mockTransparencyQuery(orgAWallet, false, orgBWallet);
+    mockTransparencyQuery(orgAWallet, false);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -248,7 +236,7 @@ describe('GET /api/transparency — tenant-scoped private data', () => {
 
   it('returns the public projection to anonymous requests regardless of consent', async () => {
     // No session
-    mockTransparencyQuery(orgAWallet, false, undefined);
+    mockTransparencyQuery(orgAWallet, false);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -265,7 +253,7 @@ describe('GET /api/transparency — tenant-scoped private data', () => {
 describe('GET /api/transparency — consent-aware public projection', () => {
   it('shows full record on /api/transparency when recipient_consent is true (no session)', async () => {
     // No session, but consent = true → publicRecord() returns the full record
-    mockTransparencyQuery(orgAWallet, true, undefined);
+    mockTransparencyQuery(orgAWallet, true);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -277,7 +265,7 @@ describe('GET /api/transparency — consent-aware public projection', () => {
 
   it('redacts private fields when consent is false for cross-tenant Org-B request', async () => {
     sessionAs(orgBWallet);
-    mockTransparencyQuery(orgAWallet, false, orgBWallet);
+    mockTransparencyQuery(orgAWallet, false);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -288,7 +276,7 @@ describe('GET /api/transparency — consent-aware public projection', () => {
 
   it('shows full private data to owning org even when consent is false', async () => {
     sessionAs(orgAWallet);
-    mockTransparencyQuery(orgAWallet, false, orgAWallet);
+    mockTransparencyQuery(orgAWallet, false);
 
     const response = await request(app).get('/api/transparency');
     expect(response.status).toBe(200);
@@ -307,7 +295,7 @@ describe('GET /api/transparency — consent-aware public projection', () => {
 describe('GET /api/records/:id — tenant-scoped private data', () => {
   it('returns full private record to the owning org', async () => {
     sessionAs(orgAWallet);
-    mockRecordDetailQuery(orgAWallet, false, orgAWallet);
+    mockRecordDetailQuery(orgAWallet, false);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app).get('/api/records/' + id);
@@ -320,8 +308,7 @@ describe('GET /api/records/:id — tenant-scoped private data', () => {
 
   it('returns the redacted public projection to a cross-tenant Org-B session', async () => {
     sessionAs(orgBWallet);
-    // ownerWallet = orgAWallet, sessionWallet = orgBWallet → isMemberOf = false
-    mockRecordDetailQuery(orgAWallet, false, orgBWallet);
+    mockRecordDetailQuery(orgAWallet, false);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app).get('/api/records/' + id);
@@ -335,7 +322,7 @@ describe('GET /api/records/:id — tenant-scoped private data', () => {
 
   it('returns the public projection to anonymous requests', async () => {
     // No session
-    mockRecordDetailQuery(orgAWallet, false, undefined);
+    mockRecordDetailQuery(orgAWallet, false);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app).get('/api/records/' + id);
@@ -367,8 +354,7 @@ describe('PUT /api/records/:id — cross-tenant write denied', () => {
 
   it('allows Org-A to edit its own record', async () => {
     sessionAs(orgAWallet);
-    // isMemberOf returns true for orgAWallet → orgAWallet
-    mockWriteQuery(orgAWallet, orgAWallet, 1);
+    mockWriteQuery(orgAWallet, 1);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app)
@@ -383,8 +369,7 @@ describe('PUT /api/records/:id — cross-tenant write denied', () => {
 
   it('denies Org-B from editing an Org-A record with 403', async () => {
     sessionAs(orgBWallet);
-    // isMemberOf returns false for orgBWallet → orgAWallet
-    mockWriteQuery(orgAWallet, orgBWallet, 0);
+    mockWriteQuery(orgAWallet, 0);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app)
@@ -398,7 +383,6 @@ describe('PUT /api/records/:id — cross-tenant write denied', () => {
   it('allows an admin to edit any org record', async () => {
     const adminWallet = 'G' + 'Z'.repeat(55);
     sessionAsAdmin(adminWallet);
-    // Admin bypasses isMemberOf entirely
     vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
       if (typeof sql === 'string' && sql.includes('UPDATE sessions SET last_seen_at')) {
         return { rows: [], rowCount: 0 };
@@ -434,7 +418,7 @@ describe('POST /api/records/:id/void — cross-tenant void denied', () => {
 
   it('allows Org-A to void its own record', async () => {
     sessionAs(orgAWallet);
-    mockWriteQuery(orgAWallet, orgAWallet, 1);
+    mockWriteQuery(orgAWallet, 1);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app)
@@ -448,7 +432,7 @@ describe('POST /api/records/:id/void — cross-tenant void denied', () => {
 
   it('denies Org-B from voiding an Org-A record with 403', async () => {
     sessionAs(orgBWallet);
-    mockWriteQuery(orgAWallet, orgBWallet, 0);
+    mockWriteQuery(orgAWallet, 0);
 
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app)
@@ -485,22 +469,12 @@ describe('POST /api/records/:id/void — cross-tenant void denied', () => {
 });
 
 // ---------------------------------------------------------------------------
-// AC4 — Server-side enforcement: isMemberOf is called with the session wallet
+// AC4 — Server-side enforcement gates use the session's activeOrganization
 // ---------------------------------------------------------------------------
 
 describe('Server-side membership enforcement', () => {
-  it('the isMemberOf DB query uses the authenticated wallet address, not client-supplied data', async () => {
-    sessionAs(orgBWallet);
-    const spy = vi.spyOn(pool, 'query').mockImplementation((async (
-      sql: string,
-      params?: unknown[],
-    ) => {
-      if (typeof sql === 'string' && sql.includes('SELECT EXISTS')) {
-        // Confirm the first parameter is the authenticated session wallet (orgBWallet),
-        // not the record owner (orgAWallet) or any client-supplied value.
-        expect(Array.isArray(params) && params[0]).toBe(orgBWallet);
-        return { rows: [{ exists: false }], rowCount: 1 };
-      }
+  it('the private-data gate follows the session activeOrganization, and issues no membership query', async () => {
+    const spy = vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
       if (typeof sql === 'string' && sql.includes('SELECT ARRAY(')) {
         return { rows: [{ organizations: [orgAWallet], assets: ['USDC'] }], rowCount: 1 };
       }
@@ -516,30 +490,32 @@ describe('Server-side membership enforcement', () => {
       return { rows: [makeRecordRow(orgAWallet, false)], rowCount: 1 };
     }) as never);
 
-    const response = await request(app).get('/api/transparency');
-    expect(response.status).toBe(200);
+    // Same organization-role wallet, but its active selection is Org B: the Org-A
+    // record must be served through the redacted public projection.
+    sessionAs(orgAWallet, orgBWallet);
+    const crossTenant = await request(app).get('/api/transparency');
+    expect(crossTenant.status).toBe(200);
+    const redacted = (crossTenant.body as { records: Record<string, unknown>[] }).records[0]!;
+    expect(redacted.recipient).toMatch(/^Beneficiary-/);
+    expect(redacted.recipientAddress).toBe('');
 
-    // isMemberOf was called (the SELECT EXISTS query ran)
-    const existsCalls = spy.mock.calls.filter(
+    // With the active selection pointing at Org A, the same record is unredacted.
+    sessionAs(orgAWallet, orgAWallet);
+    const ownTenant = await request(app).get('/api/transparency');
+    expect(ownTenant.status).toBe(200);
+    const privateView = (ownTenant.body as { records: Record<string, unknown>[] }).records[0]!;
+    expect(privateView.recipientAddress).toBe(recipientWallet);
+    expect(privateView.note).toBe('Private delivery note');
+
+    // The gate resolved from the session alone: no membership SQL was issued.
+    const membershipQueries = spy.mock.calls.filter(
       ([sql]) => typeof sql === 'string' && sql.includes('SELECT EXISTS'),
     );
-    expect(existsCalls.length).toBeGreaterThan(0);
+    expect(membershipQueries).toHaveLength(0);
   });
 
-  it('the cross-tenant 403 on PUT uses isMemberOf, not a direct address string comparison', async () => {
-    // Org-B session attempting to edit Org-A record
-    sessionAs(orgBWallet);
-    const spy = vi.spyOn(pool, 'query').mockImplementation((async (
-      sql: string,
-      params?: unknown[],
-    ) => {
-      if (typeof sql === 'string' && sql.includes('SELECT EXISTS')) {
-        // Confirm authenticated wallet used as first param
-        expect(Array.isArray(params) && params[0]).toBe(orgBWallet);
-        // Confirm the record's org wallet is the second param
-        expect(Array.isArray(params) && params[1]).toBe(orgAWallet);
-        return { rows: [{ exists: false }], rowCount: 1 };
-      }
+  it('the cross-tenant 403 on PUT comes from the activeOrganization mismatch, not a membership query', async () => {
+    const spy = vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
       if (typeof sql === 'string' && sql.includes('UPDATE sessions SET last_seen_at')) {
         return { rows: [], rowCount: 0 };
       }
@@ -552,6 +528,8 @@ describe('Server-side membership enforcement', () => {
       return { rows: [makeRecordRow(orgAWallet, false)], rowCount: 1 };
     }) as never);
 
+    // Org-B session (active organization Org B) attempts to edit an Org-A record.
+    sessionAs(orgBWallet);
     const id = 'rec-' + orgAWallet.slice(-4);
     const response = await request(app)
       .put('/api/records/' + id)
@@ -572,10 +550,9 @@ describe('Server-side membership enforcement', () => {
       });
 
     expect(response.status).toBe(403);
-
-    const existsCalls = spy.mock.calls.filter(
+    const membershipQueries = spy.mock.calls.filter(
       ([sql]) => typeof sql === 'string' && sql.includes('SELECT EXISTS'),
     );
-    expect(existsCalls.length).toBeGreaterThan(0);
+    expect(membershipQueries).toHaveLength(0);
   });
 });
