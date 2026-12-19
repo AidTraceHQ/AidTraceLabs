@@ -1,10 +1,10 @@
 # Public API
 
-This page documents the two public, read-only routes: `GET /api/transparency` and `GET /api/records/:id`. It is written from `server/records.ts`. The general route table is in [API](api.md), and what the verification status means is in [Payment verification](payment-verification.md).
+This page documents the public, read-only routes: `GET /api/transparency`, `GET /api/records/:id`, and `GET /api/public/programmes/:id`. It is written from `server/records.ts` and `server/programme-publication.ts`. The general route table is in [API](api.md), and what the verification status means is in [Payment verification](payment-verification.md).
 
 ## What the public API is, and is not
 
-- **Both routes are read-only.** They never create, change, verify, or void a record, and they never move funds. AidTrace does not execute payments.
+- **These routes are read-only.** They never create, change, verify, or void a record, never publish or withdraw a programme, and never move funds. AidTrace does not execute payments.
 - **Only approved fields are returned.** The public projection is an explicit allowlist. Private beneficiary data and evidence files are never part of a public response.
 - **Money sent and aid delivered are separate.** A record shows that a payment was made and whether a matching Stellar transaction was found. It does not show that the aid reached, or was used by, the beneficiary. See [Payment verification](payment-verification.md).
 - **No integration or availability promise.** This page describes how the routes behave today. It makes no service level or uptime commitment, and it does not describe any external integration.
@@ -13,10 +13,11 @@ All examples on this page use synthetic data.
 
 ## Routes
 
-| Method and path         | Access                                       | Returns                                          |
-| ----------------------- | -------------------------------------------- | ------------------------------------------------ |
-| `GET /api/transparency` | Public; an optional session changes the view | A page of records, a status summary, and facets. |
-| `GET /api/records/:id`  | Public; an optional session changes the view | One record with the same privacy projection.     |
+| Method and path                  | Access                                       | Returns                                          |
+| -------------------------------- | -------------------------------------------- | ------------------------------------------------ |
+| `GET /api/transparency`          | Public; an optional session changes the view | A page of records, a status summary, and facets. |
+| `GET /api/records/:id`           | Public; an optional session changes the view | One record with the same privacy projection.     |
+| `GET /api/public/programmes/:id` | Public                                       | The latest published snapshot of a programme.    |
 
 No login is needed. Without a session, or with a session that does not own the record, the response is the public projection described below. Only the owning organization and admins (and, for a single record, the recipient wallet itself) see the private fields.
 
@@ -109,6 +110,35 @@ The `summary` amounts are totals per status. They are money recorded as sent. Th
 
 Returns `{ "record": { ... } }` with the same record shape and the same privacy projection as one entry of `records` above. An unknown id returns `404` with `{ "error": "Record not found." }`.
 
+## `GET /api/public/programmes/:id`
+
+Returns the snapshot an organization chose to publish for a programme. Publishing freezes the snapshot: payments recorded later do not appear until the organization publishes again. A programme that was never published and one whose publication was withdrawn both return `404` with `{ "error": "Programme is not published." }`. Withdrawal does not delete anything; the publication history stays available to the organization and admins.
+
+```json
+{
+  "programme": {
+    "id": "prog-winter-2026",
+    "name": "Winter food parcels",
+    "organizationWallet": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "organizationName": "Example Relief Org",
+    "publicationVersion": 3,
+    "publishedAt": "2026-12-01T10:00:00.000Z",
+    "moneySent": [
+      {
+        "network": "testnet",
+        "asset": "USDC",
+        "assetIssuer": null,
+        "amount": "40",
+        "paymentCount": 3
+      }
+    ],
+    "aidDelivered": null
+  }
+}
+```
+
+Only these fields are returned; anything else is dropped even if it was stored with the snapshot. `moneySent` totals only verified, non-voided payments linked to the programme through a disbursement batch that was not cancelled. `aidDelivered` is a separate measure. AidTrace does not record delivery yet, so it is always `null` and is never derived from `moneySent`. Beneficiary names and wallets, transaction hashes, notes, evidence files, and who published or withdrew the programme are never part of the response.
+
 ## Public fields
 
 For a record whose recipient has not given consent (`recipientConsent` is `false`), the public projection is:
@@ -137,7 +167,7 @@ These are never part of any public response:
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `200` | The request was valid.                                                                                                                                                                                                                                                                                     |
 | `400` | A filter or pagination value is invalid. The body is `{ "error": "..." }`, for example `Invalid network filter.` or `limit must be an integer between 1 and 100.`.                                                                                                                                         |
-| `404` | `GET /api/records/:id` only: no record has that id.                                                                                                                                                                                                                                                        |
+| `404` | `GET /api/records/:id`: no record has that id. `GET /api/public/programmes/:id`: the programme is not currently published.                                                                                                                                                                                 |
 | `429` | A per-IP limit was exceeded. `GET /api/transparency` allows 600 requests per 15 minutes by default. `GET /api/records/:id` also counts toward the API-wide limit of 120 requests per 15 minutes. Deployments can change both. The response has a `Retry-After` header and `"code": "rate_limit_exceeded"`. |
 | `503` | The database was briefly unavailable. The body is `{ "error": "database_unavailable" }`. Retry later.                                                                                                                                                                                                      |
 
