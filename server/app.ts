@@ -5,6 +5,7 @@ import { authRouter } from './auth.js';
 import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { recordsRouter } from './records.js';
+import { disbursementsRouter } from './disbursements.js';
 import { paymentImportRouter } from './payment-import.js';
 import { databaseUnavailableResponse } from './database-errors.js';
 
@@ -20,6 +21,7 @@ app.use(paymentImportRouter);
 app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
+app.use(disbursementsRouter);
 app.use(auditorAssignmentRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
