@@ -1,8 +1,10 @@
 import { setTimeout } from 'node:timers/promises';
 import { config } from 'dotenv';
 import { Client } from 'pg';
+import { validateTestDatabaseEnvironment } from './database-safety.js';
 
 config({ path: ['.env.local', '.env'] });
+validateTestDatabaseEnvironment(process.env);
 
 function errorCode(error: unknown): string | undefined {
   return typeof error === 'object' &&
