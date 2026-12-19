@@ -26,6 +26,24 @@ injection, secret compromise, and abuse of public endpoints.
   anonymity.
 - Rate limits use database-backed counters for selected authentication, write, and verification
   operations. Responses disable caching.
+- Persistent limits on sensitive routes (table `rate_limits`, fixed windows). Stored keys are
+  HMAC-SHA256 digests of `scope:identifier` keyed from `PSEUDONYM_SECRET`; wallet addresses and
+  client IPs are never stored raw, and the digest cannot be recomputed from a guessed address
+  without the secret. Over-limit requests receive the standard `429` contract (see
+  [api.md](api.md)).
+
+  | Route                                                  | Key                            | Default limit        | Env override                            |
+  | ------------------------------------------------------ | ------------------------------ | -------------------- | --------------------------------------- |
+  | `GET /api/transparency`, `GET /api/records/:id`        | client IP (`TRUST_PROXY_HOPS`) | 300 / 15 min         | `PERSISTENT_PUBLIC_READ_RATE_LIMIT_MAX` |
+  | `GET /api/beneficiary`                                 | session wallet                 | 60 / min             | `BENEFICIARY_READ_RATE_LIMIT_MAX`       |
+  | `POST /api/records` (may trigger Horizon verification) | session wallet                 | 20 / min             | `RECORD_CREATE_RATE_LIMIT_MAX`          |
+  | `POST /api/records/:id/verify`                         | session wallet                 | 30 / min             | fixed                                   |
+  | `POST /api/auth/challenge`, `/api/auth/verify`         | wallet                         | 8 / 15 min, 12 / min | fixed                                   |
+
+  These add to, and do not replace, the in-memory per-IP limiters. The repository has no
+  code-redemption route; any future one must use `enforcePersistentLimit` from
+  `server/rate-limits.ts` with a hashed key.
+
 - The `aidtrace_runtime` database role can read and append audit events but cannot update or delete
   them. The separate `aidtrace_migration` owner role retains maintenance access; this does not
   protect against that owner or a database superuser.

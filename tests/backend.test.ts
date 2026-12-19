@@ -2356,7 +2356,10 @@ describe('transparency date range filter', () => {
     ['equal', '2026-01-01', '2026-01-01'],
     ['ascending', '2026-01-01', '2026-02-01'],
   ])('accepts %s ranges', async (_label, from, to) => {
-    const spy = vi.spyOn(pool, 'query').mockResolvedValue({ rows: [], rowCount: 0 } as never);
+    const spy = vi.spyOn(pool, 'query').mockImplementation((async (sql: unknown) => ({
+      rows: [],
+      rowCount: /rate_limits/.test(String(sql)) ? 1 : 0,
+    })) as never);
     try {
       const res = await request(app).get('/api/transparency').query({ from, to });
       expect(res.status).toBe(200);

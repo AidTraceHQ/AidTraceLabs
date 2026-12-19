@@ -8,7 +8,12 @@ import { noStore, requireAllowedOrigin } from './http-security.js';
 import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
-import { publicReadIpRateLimit } from './rate-limits.js';
+import {
+  enforcePersistentLimit,
+  persistentPublicReadRateLimit,
+  publicReadIpRateLimit,
+  sensitiveRouteLimits,
+} from './rate-limits.js';
 
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
 type Network = 'testnet' | 'mainnet';
@@ -1046,34 +1051,55 @@ async function transparencyHandler(request: Request, response: Response): Promis
   );
 }
 
-router.get('/api/transparency', noStore, publicReadIpRateLimit, (request, response) =>
-  retryReadOnlyDatabase('/api/transparency', () => transparencyHandler(request, response)),
+router.get(
+  '/api/transparency',
+  noStore,
+  publicReadIpRateLimit,
+  persistentPublicReadRateLimit,
+  (request, response) =>
+    retryReadOnlyDatabase('/api/transparency', () => transparencyHandler(request, response)),
 );
 
-router.get('/api/records/:id', noStore, publicReadIpRateLimit, (request, response) =>
-  retryReadOnlyDatabase('/api/records/:id', async () => {
-    const recordId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
-    const result = await getRecord(recordId || '');
-    if (!result) {
-      error(response, 404, 'Record not found.');
-      return;
-    }
-    const current = await getSession(request);
-    const mayViewPrivateData =
-      current &&
-      (current.session.role === 'admin' ||
+router.get(
+  '/api/records/:id',
+  noStore,
+  publicReadIpRateLimit,
+  persistentPublicReadRateLimit,
+  (request, response) =>
+    retryReadOnlyDatabase('/api/records/:id', async () => {
+      const recordId = Array.isArray(request.params.id) ? request.params.id[0] : request.params.id;
+      const result = await getRecord(recordId || '');
+      if (!result) {
+        error(response, 404, 'Record not found.');
+        return;
+      }
+      const current = await getSession(request);
+      const mayViewPrivateData =
+        current &&
+        (current.session.role === 'admin' ||
         current.session.activeOrganization === result.record.organization ||
-        (current.session.role === 'beneficiary' &&
-          current.session.address === result.record.recipientAddress));
-    response.json({
-      record: mayViewPrivateData ? result.record : publicRecord(result.record, result.consent),
-    });
-  }),
+          (current.session.role === 'beneficiary' &&
+            current.session.address === result.record.recipientAddress));
+      response.json({
+        record: mayViewPrivateData ? result.record : publicRecord(result.record, result.consent),
+      });
+    }),
 );
 
 router.get('/api/beneficiary', noStore, async (request, response) => {
   const current = await authorize(request, response, ['beneficiary', 'admin']);
   if (!current) return;
+  const limit = sensitiveRouteLimits.beneficiaryRead;
+  if (
+    !(await enforcePersistentLimit(
+      response,
+      limit.scope,
+      current.session.address,
+      limit.max,
+      limit.windowMs,
+    ))
+  )
+    return;
   const page = readPage(request, response);
   if (!page) return;
   const conditions = ['r.recipient_wallet = $1'];
@@ -1097,6 +1123,17 @@ router.get('/api/beneficiary', noStore, async (request, response) => {
 router.post('/api/records', noStore, async (request, response) => {
   const current = await authorize(request, response, undefined, true);
   if (!current) return;
+  const createLimit = sensitiveRouteLimits.recordCreate;
+  if (
+    !(await enforcePersistentLimit(
+      response,
+      createLimit.scope,
+      current.session.address,
+      createLimit.max,
+      createLimit.windowMs,
+    ))
+  )
+    return;
   const organizationWallet =
     current.session.activeOrganization ??
     (current.session.role === 'admin' ? current.session.address : null);
