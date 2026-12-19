@@ -186,6 +186,342 @@
   width: 100%;
   margin-top: 6px;
 }
+/* ==========================================================================
+   Evidence Workspace
+   ========================================================================== */
+
+.ev-workspace {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+
+.ev-header {
+  padding: 22px 23px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ev-title {
+  font: 800 21px Manrope, sans-serif;
+  letter-spacing: -0.6px;
+  margin: 4px 0 5px;
+}
+
+.ev-description {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.6;
+}
+
+.ev-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 22px 16px;
+  flex-wrap: wrap;
+}
+
+.ev-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ev-search-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ev-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.ev-search-input {
+  width: 280px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 10px 10px 38px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.ev-search-input:focus {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-color: var(--purple);
+}
+
+.ev-filter-select,
+.ev-filter-input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 10px;
+  min-width: 140px;
+}
+
+.ev-filter-select:focus,
+.ev-filter-input:focus {
+  outline: 3px solid var(--purple);
+  outline-offset: 2px;
+  border-color: var(--purple);
+}
+
+.ev-table-wrap {
+  overflow-x: auto;
+}
+
+.ev-workspace table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+.ev-workspace thead {
+  background: color-mix(in srgb, var(--surface) 90%, #8e94aa 10%);
+}
+
+.ev-workspace th[scope] {
+  text-align: left;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: var(--muted);
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.ev-workspace td {
+  padding: 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--ink);
+  vertical-align: middle;
+}
+
+.ev-workspace tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ev-evidence-id {
+  font: 10px ui-monospace, monospace;
+  color: var(--muted);
+}
+
+.ev-content-type {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.ev-file-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ev-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 9px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.ev-state-symbol {
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.ev-state-text {
+  /* Always visible — never hidden */
+}
+
+/* State badge colors — color is supplementary, not the sole indicator */
+.ev-state-badge--uploaded {
+  background: #fff6df;
+  color: #9c741d;
+}
+.ev-state-badge--available {
+  background: #e8f8f1;
+  color: #14815e;
+}
+.ev-state-badge--rejected {
+  background: #fff0f1;
+  color: #b43d4b;
+}
+.ev-state-badge--deleted {
+  background: #f0f1f4;
+  color: #777d8a;
+}
+
+.ev-sha256 {
+  font: 10px ui-monospace, monospace;
+  color: var(--muted);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ev-empty-state,
+.ev-error-state {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--muted);
+}
+
+.ev-empty-icon,
+.ev-error-icon {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.ev-empty-title,
+.ev-error-title {
+  font: 800 14px Manrope, sans-serif;
+  color: var(--ink);
+  margin: 0;
+}
+
+.ev-empty-description,
+.ev-error-description {
+  font-size: 11px;
+  line-height: 1.6;
+  max-width: 360px;
+  margin: 0;
+}
+
+.ev-retry-icon {
+  flex-shrink: 0;
+}
+
+.ev-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+}
+
+.ev-spinner {
+  transition: transform 0.2s ease;
+}
+
+.ev-spinning {
+  animation: ev-spin 1s linear infinite;
+}
+
+@keyframes ev-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.ev-summary {
+  padding: 12px 22px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.ev-summary p {
+  margin: 0;
+}
+
+/* Dark mode adjustments */
+.app.dark .ev-state-badge--uploaded {
+  background: #40351f;
+}
+.app.dark .ev-state-badge--available {
+  background: #17382e;
+}
+.app.dark .ev-state-badge--rejected {
+  background: #45252b;
+}
+.app.dark .ev-state-badge--deleted {
+  background: #333746;
+}
+
+.app.dark .ev-empty-icon,
+.app.dark .ev-error-icon {
+  color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .ev-toolbar {
+    padding: 0 14px 14px;
+  }
+  .ev-search-input {
+    width: 100%;
+    flex: 1;
+  }
+  .ev-filter-group {
+    flex: 1 1 140px;
+  }
+  .ev-filter-select,
+  .ev-filter-input {
+    width: 100%;
+    min-width: 0;
+  }
+  .ev-pagination {
+    padding: 12px 14px;
+  }
+  .ev-summary {
+    padding: 10px 14px;
+  }
+}
+
+@media (max-width: 420px) {
+  .ev-header {
+    padding: 18px 15px 15px;
+  }
+}
+
+/* Forced colors / high contrast mode */
+@media (forced-colors: active) {
+  .ev-state-badge {
+    border: 1px solid ButtonText;
+    background: Canvas;
+    color: ButtonText;
+  }
+  .ev-search-input,
+  .ev-filter-select,
+  .ev-filter-input {
+    border: 1px solid ButtonText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .ev-workspace th[scope] {
+    border-color: ButtonText;
+  }
+  .ev-workspace td {
+    border-color: ButtonText;
+  }
+}
+
 @media (max-width: 700px) {
   .role-form {
     grid-template-columns: 1fr;
