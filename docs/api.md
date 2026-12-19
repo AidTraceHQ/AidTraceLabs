@@ -25,9 +25,15 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `GET /api/admin/organization-memberships`                          | Admin                                         | List organization memberships.                                                                       |
 | `POST /api/admin/organization-memberships`                         | Admin, CSRF                                   | Grant a wallet membership in an organization.                                                        |
 | `DELETE /api/admin/organization-memberships/:organization/:member` | Admin, CSRF                                   | Revoke a wallet's organization membership.                                                           |
+| `GET /api/programmes`                                              | Organization member or admin, scoped          | List programmes for the active organization (admins may filter by organization).                     |
+| `POST /api/programmes`                                             | Organization member or admin, CSRF            | Create a programme with name, dates, and committed, approved, allocated, and disbursed amounts.      |
+| `GET /api/programmes/:id`                                          | Organization member or admin, scoped          | Return one programme with its full append-only version history.                                      |
+| `PUT /api/programmes/:id`                                          | Organization member or admin, CSRF            | Update a programme; amount corrections append a new version and earlier versions are retained.       |
 | `GET /api/audit`                                                   | Admin                                         | Filter and page audit events.                                                                        |
 
 Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
+
+Programmes are a planning layer separate from aid records: creating or updating a programme never writes an aid record or disbursement batch. Amounts are held in four independently revised fields — `committedAmount`, `approvedAmount`, `allocatedAmount`, and `disbursedAmount` — and every amount correction appends a versioned change with actor, timestamp, and reason rather than overwriting history. Programmes are scoped to the acting wallet's active organization; admins may target any existing organization and may list across organizations. Programme state changes are recorded in `audit_events` with actions `programme_created` and `programme_updated`.
 
 The two public read-only routes, `GET /api/transparency` and `GET /api/records/:id`, are documented in detail in [Public API](public-api.md), including the public field allowlist, pagination, and status codes.
 
