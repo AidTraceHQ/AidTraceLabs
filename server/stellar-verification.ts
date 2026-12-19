@@ -1,6 +1,6 @@
 import { URL } from 'node:url';
 
-type Network = 'testnet' | 'mainnet';
+export type Network = 'testnet' | 'mainnet';
 export type AidPayment = {
   network: Network;
   txHash: string;
@@ -14,6 +14,10 @@ export type AidPayment = {
 export type Verification = {
   status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending';
   checkedAt: string;
+  // Network and transaction reference the result was checked against. Absent on results
+  // stored before they were persisted.
+  network?: Network;
+  reference?: string;
   differences: string[];
   ledger?: number;
   createdAt?: string;
@@ -43,6 +47,9 @@ type HorizonOperation = Record<string, unknown> & { paging_token?: string };
 
 const operationPageSize = 200;
 const operationPageLimit = 20;
+// A 200-operation page is far smaller than this; the bound stops a misconfigured or
+// compromised Horizon endpoint from forcing an unbounded buffer before parsing.
+export const HORIZON_MAX_RESPONSE_BYTES = 1024 * 1024;
 const amountPattern = /^(\d+)(?:\.(\d{1,7}))?$/;
 const memoTypes: ReadonlySet<string> = new Set<MemoType>(['text', 'id', 'hash', 'return']);
 // Stellar memos are at most 28 bytes (text) or 32 bytes base64-encoded (hash/return);
@@ -137,6 +144,33 @@ function operationSource(operation: HorizonOperation, transaction: HorizonTransa
   );
 }
 
+// Reads at most HORIZON_MAX_RESPONSE_BYTES, cancelling the stream as soon as the bound is
+// exceeded, so an oversized body is never fully buffered or parsed.
+async function readBoundedBody(response: Response): Promise<string | null> {
+  if (!response.body) {
+    const text = await response.text();
+    return Buffer.byteLength(text) > HORIZON_MAX_RESPONSE_BYTES ? null : text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > HORIZON_MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function getJson<T>(
   url: URL,
   signal?: AbortSignal,
@@ -148,8 +182,14 @@ async function getJson<T>(
       : AbortSignal.timeout(10_000),
   });
   if (!response.ok) return { response };
+  const declaredLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > HORIZON_MAX_RESPONSE_BYTES) {
+    return { response };
+  }
   try {
-    return { response, data: (await response.json()) as T };
+    const text = await readBoundedBody(response);
+    if (text === null) return { response };
+    return { response, data: JSON.parse(text) as T };
   } catch {
     return { response };
   }
@@ -181,9 +221,45 @@ function explorerLink(network: Network, txHash: string): string {
   );
 }
 
+const networks: ReadonlySet<string> = new Set<Network>(['testnet', 'mainnet']);
+const transactionHashPattern = /^[0-9a-f]{64}$/i;
+
+export function isNetwork(value: unknown): value is Network {
+  return typeof value === 'string' && networks.has(value);
+}
+
+/** Returns why the payment cannot be checked at all, or null when it is complete. */
+function incompletePaymentReason(record: AidPayment): string | null {
+  if (!isNetwork(record.network)) return 'The selected network is not supported.';
+  if (!transactionHashPattern.test(record.txHash)) {
+    return 'The transaction reference is not a 64-character hexadecimal hash.';
+  }
+  if (!record.organizationWallet) return 'The organization wallet is missing.';
+  if (!record.recipientWallet) return 'The recipient wallet is missing.';
+  if (!/^[1-9]\d*$/.test(record.amountStroops ?? '')) {
+    return 'The recorded amount is missing or not a positive amount.';
+  }
+  if (!record.assetCode) return 'The recorded asset is missing.';
+  return null;
+}
+
+/**
+ * Checks a payment and stamps the result with the network and transaction reference it was
+ * checked against, so every stored result is self-describing.
+ */
 export async function checkTransaction(
   record: AidPayment,
   options: { signal?: AbortSignal } = {},
+): Promise<Verification> {
+  const result = await runCheck(record, options);
+  if (isNetwork(record.network)) result.network = record.network;
+  if (record.txHash) result.reference = record.txHash;
+  return result;
+}
+
+async function runCheck(
+  record: AidPayment,
+  options: { signal?: AbortSignal },
 ): Promise<Verification> {
   const checkedAt = new Date().toISOString();
   if (!record.txHash) {
@@ -193,6 +269,10 @@ export async function checkTransaction(
       differences: [],
       reason: 'No transaction hash was supplied.',
     };
+  }
+  const incomplete = incompletePaymentReason(record);
+  if (incomplete) {
+    return { status: 'unverified', checkedAt, differences: [], reason: incomplete };
   }
   let base: URL;
   try {
@@ -288,7 +368,7 @@ export async function checkTransaction(
         reason: 'Horizon operations endpoint is unavailable.',
       };
     }
-    if (!response.ok || !pageRecords) {
+    if (!response.ok || !Array.isArray(pageRecords)) {
       return {
         status: 'pending',
         checkedAt,

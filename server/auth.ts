@@ -12,6 +12,7 @@ type Session = {
   address: string;
   network: Network;
   role: Role;
+  activeOrganization: string | null;
   csrfTokenHash: string;
   expiresAt: Date;
 };
@@ -20,11 +21,20 @@ const router = Router();
 const cookieName = 'aidtrace_session';
 const challengeTtlMs = 5 * 60 * 1000;
 const sessionTtlMs = 7 * 24 * 60 * 60 * 1000;
+// Session recency is best-effort telemetry, so it is written at most once per window
+// instead of adding an UPDATE to every authenticated request.
+const sessionActivityThrottleMs = 60 * 1000;
 const sessionSecret = process.env.SESSION_SECRET;
 const publicAppOrigin = new URL(process.env.PUBLIC_APP_ORIGIN || 'http://localhost:5173').origin;
 
-if (!sessionSecret || Buffer.byteLength(sessionSecret) < 32) {
-  throw new Error('SESSION_SECRET must contain at least 32 bytes.');
+if (
+  !sessionSecret ||
+  Buffer.byteLength(sessionSecret) < 32 ||
+  sessionSecret.startsWith('replace-with-')
+) {
+  throw new Error(
+    'SESSION_SECRET must contain at least 32 bytes and must not use a placeholder value.',
+  );
 }
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -107,22 +117,44 @@ async function getSession(
     address: string;
     network: Network;
     role: Role | null;
+    active_organization_wallet: string | null;
     csrf_token_hash: string;
     expires_at: Date;
+    last_seen_at: Date | null;
   }>(
-    `SELECT s.wallet_address AS address, s.network, r.role, s.csrf_token_hash, s.expires_at
+    `SELECT s.wallet_address AS address, s.network, r.role,
+            CASE
+              WHEN s.active_organization_wallet IS NOT NULL
+                   AND (r.role = 'admin' OR m.member_wallet IS NOT NULL
+                        OR (r.role = 'organization' AND s.active_organization_wallet = s.wallet_address))
+                THEN s.active_organization_wallet
+              WHEN r.role = 'organization' THEN s.wallet_address
+              ELSE NULL
+            END AS active_organization_wallet,
+            s.csrf_token_hash, s.expires_at, s.last_seen_at
      FROM sessions s
      LEFT JOIN wallet_roles r ON r.wallet_address = s.wallet_address
+     LEFT JOIN organization_memberships m
+       ON m.organization_wallet = s.active_organization_wallet
+      AND m.member_wallet = s.wallet_address
      WHERE s.session_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`,
     [sessionHash],
   );
   const row = result.rows[0];
   if (!row) return null;
+  if (!row.last_seen_at || Date.now() - row.last_seen_at.getTime() >= sessionActivityThrottleMs) {
+    await pool.query(
+      `UPDATE sessions SET last_seen_at = NOW()
+       WHERE session_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
+      [sessionHash],
+    );
+  }
   const session: Session = {
     sessionHash,
     address: row.address,
     network: row.network,
     role: row.role || 'donor',
+    activeOrganization: row.active_organization_wallet,
     csrfTokenHash: row.csrf_token_hash,
     expiresAt: row.expires_at,
   };
@@ -163,11 +195,16 @@ async function rateLimit(key: string, max: number, windowMs: number): Promise<bo
   return result.rowCount === 1;
 }
 
-async function audit(action: string, actor: string, summary: string) {
+async function audit(
+  action: string,
+  actor: string,
+  summary: string,
+  metadata: Record<string, unknown> = {},
+) {
   await pool.query(
-    `INSERT INTO audit_events (id, action, actor_wallet, summary)
-     VALUES ($1, $2, $3, $4)`,
-    [randomBytes(16).toString('hex'), action, actor, summary],
+    `INSERT INTO audit_events (id, action, actor_wallet, summary, metadata_json)
+     VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    [randomBytes(16).toString('hex'), action, actor, summary, JSON.stringify(metadata)],
   );
 }
 
@@ -305,9 +342,14 @@ router.post('/api/auth/verify', noStore, async (request, response) => {
       [tokenHash, address, network, csrfTokenHash, expiresAt],
     );
     await client.query(
-      `INSERT INTO audit_events (id, action, actor_wallet, summary)
-       VALUES ($1, 'wallet_authenticated', $2, $3)`,
-      [randomBytes(16).toString('hex'), address, 'Wallet ownership verified on ' + network],
+      `INSERT INTO audit_events (id, action, actor_wallet, summary, metadata_json)
+       VALUES ($1, 'wallet_authenticated', $2, $3, $4::jsonb)`,
+      [
+        randomBytes(16).toString('hex'),
+        address,
+        'Wallet ownership verified on ' + network,
+        JSON.stringify({ network, role }),
+      ],
     );
     return 'consumed' as const;
   });
@@ -329,7 +371,14 @@ router.post('/api/auth/verify', noStore, async (request, response) => {
   }
   setSessionCookie(response, token);
   response.status(200).json({
-    session: { address, network, role, csrfToken, expiresAt: expiresAt.toISOString() },
+    session: {
+      address,
+      network,
+      role,
+      activeOrganization: null,
+      csrfToken,
+      expiresAt: expiresAt.toISOString(),
+    },
   });
 });
 
@@ -346,6 +395,7 @@ router.get('/api/me', noStore, (request, response) =>
         address: current.session.address,
         network: current.session.network,
         role: current.session.role,
+        activeOrganization: current.session.activeOrganization,
         csrfToken: current.csrfToken,
         expiresAt: current.session.expiresAt.toISOString(),
       },
@@ -367,9 +417,13 @@ router.post('/api/auth/logout', noStore, async (request, response) => {
         [current.session.sessionHash],
       );
       await client.query(
-        `INSERT INTO audit_events (id, action, actor_wallet, summary)
-         VALUES ($1, 'wallet_logged_out', $2, 'Wallet session revoked.')`,
-        [randomBytes(16).toString('hex'), current.session.address],
+        `INSERT INTO audit_events (id, action, actor_wallet, summary, metadata_json)
+         VALUES ($1, 'wallet_logged_out', $2, 'Wallet session revoked.', $3::jsonb)`,
+        [
+          randomBytes(16).toString('hex'),
+          current.session.address,
+          JSON.stringify({ network: current.session.network }),
+        ],
       );
     });
   }
@@ -395,9 +449,13 @@ router.post('/api/auth/logout-everywhere', noStore, async (request, response) =>
       [current.session.address],
     );
     await client.query(
-      `INSERT INTO audit_events (id, action, actor_wallet, summary)
-       VALUES ($1, 'wallet_logout_everywhere', $2, 'Revoked all active sessions for this wallet.')`,
-      [randomBytes(16).toString('hex'), current.session.address],
+      `INSERT INTO audit_events (id, action, actor_wallet, summary, metadata_json)
+       VALUES ($1, 'wallet_logout_everywhere', $2, 'Revoked all active sessions for this wallet.', $3::jsonb)`,
+      [
+        randomBytes(16).toString('hex'),
+        current.session.address,
+        JSON.stringify({ network: current.session.network, scope: 'all-sessions' }),
+      ],
     );
   });
   clearSessionCookie(response);

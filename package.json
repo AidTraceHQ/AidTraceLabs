@@ -13,14 +13,16 @@
     "setup:env": "tsx scripts/setup-env.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed-admin": "tsx scripts/seed-admin.ts",
+    "check:migrations": "node scripts/check-migration-prefixes.mjs",
     "records:reverify": "tsx scripts/reverify.ts",
     "smoke": "tsx scripts/smoke.ts",
+    "smoke:remote": "tsx scripts/smoke-remote.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run smoke && npm run build",
+    "check": "npm run check:migrations && npm run typecheck && npm run lint && npm run format:check && npm test && npm run smoke && npm run build",
     "preview": "vite preview"
   },
   "dependencies": {
