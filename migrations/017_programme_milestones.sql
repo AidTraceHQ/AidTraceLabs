@@ -14,6 +14,11 @@ CREATE TABLE programmes (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE programmes OWNER TO aidtrace_migration;
+REVOKE ALL PRIVILEGES ON TABLE programmes FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE programmes FROM aidtrace_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE programmes TO aidtrace_runtime;
+
 CREATE TABLE milestones (
   id TEXT PRIMARY KEY,
   programme_id TEXT NOT NULL REFERENCES programmes(id) ON DELETE RESTRICT,
@@ -28,6 +33,11 @@ CREATE TABLE milestones (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE milestones OWNER TO aidtrace_migration;
+REVOKE ALL PRIVILEGES ON TABLE milestones FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE milestones FROM aidtrace_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE milestones TO aidtrace_runtime;
+
 CREATE INDEX milestones_programme_state_idx ON milestones (programme_id, state);
 CREATE INDEX milestones_due_date_idx ON milestones (due_date);
 
@@ -41,5 +51,10 @@ CREATE TABLE milestone_amount_history (
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   recorded_by TEXT NOT NULL REFERENCES users(wallet_address)
 );
+
+ALTER TABLE milestone_amount_history OWNER TO aidtrace_migration;
+REVOKE ALL PRIVILEGES ON TABLE milestone_amount_history FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE milestone_amount_history FROM aidtrace_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE milestone_amount_history TO aidtrace_runtime;
 
 CREATE INDEX milestone_amount_history_milestone_kind_idx ON milestone_amount_history (milestone_id, kind);
