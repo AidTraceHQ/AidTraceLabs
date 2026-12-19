@@ -774,6 +774,15 @@ td small.subcell {
   line-height: 1.7;
   margin: 15px 0;
 }
+.field-error {
+  color: #b43d4b;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.dark .field-error {
+  color: #ff858e;
+}
 .form-hint svg {
   flex-shrink: 0;
   color: #6255d7;
