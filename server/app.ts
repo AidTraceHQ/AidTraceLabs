@@ -5,6 +5,7 @@ import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { organizationMembersRouter } from './organization-members.js';
 import { recordsRouter } from './records.js';
+import { paymentImportRouter } from './payment-import.js';
 import { databaseUnavailableResponse } from './database-errors.js';
 
 const app = express();
@@ -15,6 +16,7 @@ app.set('trust proxy', integerEnvironmentVariable('TRUST_PROXY_HOPS', 0, 0));
 app.use(cors);
 app.use('/api', apiIpRateLimit);
 app.use('/api/auth', authIpRateLimit);
+app.use(paymentImportRouter);
 app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);

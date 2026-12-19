@@ -19,6 +19,8 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `PUT /api/records/:id`                                             | Owning organization or admin, CSRF            | Edit an allowed record.                                                                              |
 | `POST /api/records/:id/void`                                       | Owning organization or admin, CSRF            | Void a record with a reason; does not delete it.                                                     |
 | `POST /api/records/:id/verify`                                     | Authenticated, CSRF                           | Request a verification check.                                                                        |
+| `POST /api/payment-imports/preview`                                | Active organization member or admin, CSRF     | Validate a payment CSV preview without writing records or starting verification.                     |
+| `POST /api/payment-imports/commit`                                 | Active organization member or admin, CSRF     | Atomically commit a valid preview/CSV using an idempotent retry key; records stay `unverified`.      |
 | `GET /api/admin/roles`                                             | Admin                                         | Filter and page role assignments.                                                                    |
 | `POST /api/admin/roles`                                            | Admin, CSRF                                   | Assign a role.                                                                                       |
 | `DELETE /api/admin/roles/:address`                                 | Admin, CSRF                                   | Remove a role assignment.                                                                            |
@@ -29,9 +31,13 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 
 Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
 
+The two public read-only routes, `GET /api/transparency` and `GET /api/records/:id`, are documented in detail in [Public API](public-api.md), including the public field allowlist, pagination, and status codes.
+
 The transparency query accepts `q`, `organization`, `asset`, `network`, `status`, `from`, `to`, `limit`, and `cursor`. Admin roles accept `role`, `q`, `limit`, and `cursor`; audit accepts `action`, `address`, `recordId`, `q`, `limit`, and `cursor`. The API validates filters and binds signed cursors to their query filters.
 
 List responses include `nextCursor` and `hasMore`. `GET /api/transparency` also includes `total`, the number of records matching the bound filters, independent of `limit` and `cursor`.
+
+Payment import preview accepts a CSV body (or JSON `{ "csv": "..." }`) with the documented record columns and returns per-row validation errors, duplicate network/transaction-hash detection, and normalized rows without writing anything. Commit accepts the preview output (`preview` or `rows`) or the same CSV, requires a `retryKey` (or `Idempotency-Key` header), validates all rows again, and commits every row in one transaction or none. Retrying the same key with the same rows replays the stored result; reusing a key for different rows returns `409`. Imported records remain `unverified`, do not trigger Horizon verification, and each import is audited.
 
 Authentication challenge inputs are `{ address, network }`. Signature verification accepts `{ challengeId, address, network, signature }`. Record write fields are validated server-side; mutating request bodies include `csrfToken`.
 
@@ -39,5 +45,7 @@ Record responses may include a `verification` object with the latest check's evi
 Every record in list, single-record, create, edit, verify and void responses includes `version`, a positive integer that starts at `1`. Each successful `PUT /api/records/:id` and `POST /api/records/:id/void` increases it by one; verification checks do not change it. `PUT /api/records/:id` accepts an optional `expectedVersion`: send the `version` the edit started from. A value that is not a positive integer returns `400`. If the record's current `version` differs, the edit is rejected with `409` and `{ "error": "Record changed concurrently. Refresh before editing." }`, and nothing is changed. Without `expectedVersion`, the server checks against the version it read at the start of the same request, so the edit succeeds unless another write lands during that request.
 
 When a per-IP rate limit is exceeded, the API responds with HTTP `429`, a `Retry-After` header, and `{ "error": "Too many requests. Wait a few minutes and try again.", "code": "rate_limit_exceeded" }`.
+
+Funding commitments have no endpoint. The stage amounts and append-only history described in [funding lifecycle and budget controls](funding-lifecycle.md) are not stored in the database and are not returned by any route.
 
 See the route handlers in `server/auth.ts` and `server/records.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts`.
