@@ -14,6 +14,7 @@ import {
 } from './network-preference';
 import { readThemePreference, writeThemePreference, type Theme } from './theme-preference';
 import { localDateString } from './date';
+import { formatRecordDate, formatTimestamp } from './date-format';
 import { formatAmount } from './amount';
 import { createToastScheduler } from './toast';
 import { streamStatusLabel, verificationAnnouncement } from './live-region';
@@ -1829,7 +1830,7 @@ export default function App() {
                           {formatAmount(record.amount)} {record.asset}
                         </td>
                         <td>{record.network}</td>
-                        <td>{record.date}</td>
+                        <td>{formatRecordDate(record.date)}</td>
                         <td>
                           <span className={`status ${record.status}`}>
                             <i />
@@ -1998,7 +1999,7 @@ export default function App() {
                           {formatAmount(item.amount)} {item.asset}
                         </td>
                         <td>{item.counterparty}</td>
-                        <td>{item.date ? new Date(item.date).toLocaleString() : '—'}</td>
+                        <td>{formatTimestamp(item.date)}</td>
                         <td>{item.status}</td>
                         <td>
                           {item.publishedRecord ? (
@@ -2094,7 +2095,7 @@ export default function App() {
                         <td>
                           {formatAmount(record.amount)} {record.asset}
                         </td>
-                        <td>{record.date}</td>
+                        <td>{formatRecordDate(record.date)}</td>
                         <td>
                           <span className={`status ${record.status}`}>
                             <i />
@@ -2827,7 +2828,7 @@ export default function App() {
               <div>
                 <dt>Network and date</dt>
                 <dd>
-                  {selected.network} · {selected.date}
+                  {selected.network} · {formatRecordDate(selected.date)}
                 </dd>
               </div>
               <div className="transaction-detail">
@@ -2856,8 +2857,7 @@ export default function App() {
               <div>
                 <dt>Created</dt>
                 <dd>
-                  {selected.createdAt ? new Date(selected.createdAt).toLocaleString() : '—'} by{' '}
-                  {short(selected.createdBy)}
+                  {formatTimestamp(selected.createdAt)} by {short(selected.createdBy)}
                 </dd>
               </div>
               <div>
