@@ -1,6 +1,16 @@
 # Manual Test Checklist
 
+- [ ] The favicon loads at `/favicon.svg` with no 404, and the page has `color-scheme` set to `"light dark"`.
 - [ ] With `npm run dev`, temporarily throw `new Error('boom')` during `App` render. Check that the page title stays intact and a styled fallback appears without error details or a stack trace. Remove the throw and activate “Reload page” to confirm the app renders normally.
+
+## Record form field errors
+
+Run `npm run dev`, connect a wallet with record permissions, and open "Add record".
+
+- [ ] Submit with the recipient name empty. Focus moves to Recipient name, which has `aria-invalid="true"` and an `aria-describedby` pointing to its inline error.
+- [ ] Check the same field focus and error association for a whitespace-only recipient, a missing purpose, an amount of `0`, an invalid beneficiary Stellar address, and a 63-character transaction hash. Each error is associated with its corresponding input.
+- [ ] Select "Other (enter asset code)" in Asset. Focus moves to the newly displayed Asset code input.
+- [ ] Open a record that can be voided and submit the empty reason. Focus moves to Reason for voiding, which has `aria-invalid="true"` and an `aria-describedby` pointing to its inline error.
 
 ## Record amounts
 
