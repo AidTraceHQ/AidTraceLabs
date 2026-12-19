@@ -42,4 +42,6 @@ Every record in list, single-record, create, edit, verify and void responses inc
 
 When a per-IP rate limit is exceeded, the API responds with HTTP `429`, a `Retry-After` header, and `{ "error": "Too many requests. Wait a few minutes and try again.", "code": "rate_limit_exceeded" }`.
 
+Funding commitments have no endpoint. The stage amounts and append-only history described in [funding lifecycle and budget controls](funding-lifecycle.md) are not stored in the database and are not returned by any route.
+
 See the route handlers in `server/auth.ts` and `server/records.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts`.
