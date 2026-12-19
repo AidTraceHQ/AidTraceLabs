@@ -7,9 +7,20 @@ import { pool } from '../../server/db.js';
 type Row = Record<string, unknown>;
 type Result = { rows: Row[]; rowCount: number };
 
+export type FakeStorageAuditEvent = {
+  action: string;
+  actor: string | null;
+  recordId: string | null;
+  summary?: string;
+  metadata?: Record<string, unknown>;
+};
+
 export type FakeStorage = {
   statements: string[];
   audit: { action: string; actor: string | null; recordId: string | null }[];
+  auditDetails: FakeStorageAuditEvent[];
+  records: Row[];
+  paymentImports: Map<string, Row>;
   setRole(wallet: string, role: string): void;
   restore(): void;
 };
@@ -26,6 +37,8 @@ export function installFakeStorage(): FakeStorage {
   const verifications: Row[] = [];
   const statements: string[] = [];
   const audit: FakeStorage['audit'] = [];
+  const auditDetails: FakeStorageAuditEvent[] = [];
+  const paymentImports = new Map<string, Row>();
 
   const latestVerification = (recordId: unknown) =>
     verifications.filter((v) => v.aid_record_id === recordId).at(-1);
@@ -118,15 +131,18 @@ export function installFakeStorage(): FakeStorage {
     }
     if (text.startsWith('INSERT INTO audit_events')) {
       const action = text.includes("'wallet_authenticated'") ? 'wallet_authenticated' : values[1];
-      audit.push(
+      const entry =
         action === 'wallet_authenticated'
           ? { action, actor: values[1] as string, recordId: null }
           : {
               action: action as string,
               actor: values[2] as string | null,
               recordId: values[4] as string | null,
-            },
-      );
+              summary: values[5] as string,
+              metadata: JSON.parse(String(values[6] ?? '{}')) as Record<string, unknown>,
+            };
+      audit.push({ action: entry.action, actor: entry.actor, recordId: entry.recordId });
+      auditDetails.push(entry);
       return empty;
     }
     if (text.startsWith('INSERT INTO organizations')) {
@@ -172,6 +188,48 @@ export function installFakeStorage(): FakeStorage {
         void_reason: null,
         voided_at: null,
         version: 1,
+      });
+      return empty;
+    }
+    if (
+      text.startsWith(
+        'SELECT network, tx_hash FROM aid_records WHERE organization_wallet = $1 AND tx_hash = ANY($2::text[])',
+      )
+    ) {
+      const organization = values[0] as string;
+      const hashes = new Set((values[1] as string[] | undefined) ?? []);
+      const rows = records
+        .filter(
+          (record) =>
+            record.organization_wallet === organization &&
+            typeof record.tx_hash === 'string' &&
+            hashes.has(record.tx_hash),
+        )
+        .map((record) => ({ network: record.network, tx_hash: record.tx_hash }));
+      return { rows, rowCount: rows.length };
+    }
+    if (
+      text.startsWith(
+        'SELECT id, organization_wallet, idempotency_key, request_hash, row_count,',
+      ) &&
+      text.includes('FROM payment_imports WHERE organization_wallet = $1 AND idempotency_key = $2')
+    ) {
+      const importRow = paymentImports.get(String(values[0]) + '|' + String(values[1]));
+      return importRow ? one(importRow) : empty;
+    }
+    if (text.startsWith('INSERT INTO payment_imports')) {
+      const [id, organization, key, hash, rowCount, recordIds, result, createdBy, createdAt] =
+        values;
+      paymentImports.set(String(organization) + '|' + String(key), {
+        id,
+        organization_wallet: organization,
+        idempotency_key: key,
+        request_hash: hash,
+        row_count: rowCount,
+        record_ids_json: JSON.parse(String(recordIds)) as string[],
+        result_json: JSON.parse(String(result)) as Record<string, unknown>,
+        created_by: createdBy,
+        created_at: createdAt,
       });
       return empty;
     }
@@ -260,6 +318,9 @@ export function installFakeStorage(): FakeStorage {
   return {
     statements,
     audit,
+    auditDetails,
+    records,
+    paymentImports,
     setRole: (wallet, role) => void roles.set(wallet, role),
     restore: () => {
       query.mockRestore();
