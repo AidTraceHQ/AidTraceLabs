@@ -2,6 +2,7 @@ import { integerEnvironmentVariable } from './environment.js';
 import express, { type ErrorRequestHandler } from 'express';
 import { auditorAssignmentRouter } from './auditor-assignments.js';
 import { authRouter } from './auth.js';
+import { evidenceIntegrityRouter } from './evidence-integrity.js';
 import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { recordsRouter } from './records.js';
@@ -22,6 +23,7 @@ app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
 app.use(disbursementsRouter);
+app.use(evidenceIntegrityRouter);
 app.use(auditorAssignmentRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
