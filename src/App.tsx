@@ -21,6 +21,7 @@ import {
   OrganizationSwitcher,
   type OrganizationOption,
 } from './organizations/OrganizationSwitcher';
+import { ProgrammeWorkspace, type Programme } from './programmes/ProgrammeWorkspace';
 import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
@@ -49,6 +50,7 @@ import {
   Moon,
 } from 'lucide-react';
 import './fullstack.css';
+import './programmes/programme.css';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
@@ -293,6 +295,9 @@ export default function App() {
   const [organizationMemberships, setOrganizationMemberships] = useState<OrganizationMembership[]>(
     [],
   );
+  const [programmes, setProgrammes] = useState<Programme[]>([]);
+  const [programmesLoading, setProgrammesLoading] = useState(false);
+  const [programmesError, setProgrammesError] = useState('');
   const [assetOptions, setAssetOptions] = useState<string[]>([]);
   const [ledgerTotals, setLedgerTotals] = useState<LedgerTotal[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
@@ -667,6 +672,20 @@ export default function App() {
       setError(messageOf(cause));
     }
   }, [session?.role]);
+
+  const fetchProgrammes = useCallback(async () => {
+    if (!session) return;
+    setProgrammesLoading(true);
+    setProgrammesError('');
+    try {
+      const result = await api.get<{ programmes: Programme[] }>('/api/programmes');
+      setProgrammes(result.data.programmes || []);
+    } catch (e) {
+      setProgrammesError(e instanceof Error ? e.message : 'Failed to load programmes.');
+    } finally {
+      setProgrammesLoading(false);
+    }
+  }, [session]);
   const loadRoles = useCallback(async (options: { append?: boolean } = {}) => {
     if (rolesRequestInFlight.current) return;
     rolesRequestInFlight.current = true;
@@ -718,6 +737,9 @@ export default function App() {
   useEffect(() => {
     if (session?.role === 'admin') void loadOrganizationMemberships();
   }, [session, loadOrganizationMemberships]);
+  useEffect(() => {
+    if (session) void fetchProgrammes();
+  }, [session, fetchProgrammes]);
   useEffect(() => {
     if (page === 'beneficiary' && session) void loadBeneficiaryRecords();
   }, [page, session, loadBeneficiaryRecords]);
@@ -1524,6 +1546,14 @@ export default function App() {
           loading={organizationLoading}
           error={organizationError}
           onSelect={(organizationWallet) => void selectOrganization(organizationWallet)}
+        />
+      )}
+
+      {session && (
+        <ProgrammeWorkspace
+          programmes={programmes}
+          loading={programmesLoading}
+          error={programmesError}
         />
       )}
 
