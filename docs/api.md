@@ -27,6 +27,10 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `GET /api/admin/organization-memberships`                          | Admin                                         | List organization memberships.                                                                       |
 | `POST /api/admin/organization-memberships`                         | Admin, CSRF                                   | Grant a wallet membership in an organization.                                                        |
 | `DELETE /api/admin/organization-memberships/:organization/:member` | Admin, CSRF                                   | Revoke a wallet's organization membership.                                                           |
+| `GET /api/funding-commitments`                                     | Organization member or admin, scoped          | List funding commitments for the active organization (admins may filter by organization).            |
+| `POST /api/funding-commitments`                                    | Organization member or admin, CSRF            | Create a funding commitment with committed, approved, allocated, and disbursed amounts.              |
+| `GET /api/funding-commitments/:id`                                 | Organization member or admin, scoped          | Return one commitment with its full append-only version history.                                     |
+| `POST /api/funding-commitments/:id/amend`                          | Organization member or admin, CSRF            | Correct amounts by appending a new version; earlier versions are retained and audited.               |
 | `GET /api/audit`                                                   | Admin                                         | Filter and page audit events.                                                                        |
 | `POST /api/programmes/:programmeId/auditor-assignments`            | Organization owner, CSRF                      | Ask an independent wallet to review one programme.                                                   |
 | `GET /api/programmes/:programmeId/auditor-assignments`             | Organization owner or admin                   | List the programme's reviewer assignments with their full history.                                   |
@@ -39,7 +43,13 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 
 Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
 
-Independent reviewer assignments are scoped to one programme. The organization's own wallet (the owner) requests an assignment with `{ reviewerWallet, note? }`; the reviewer must not be the organization or one of its members. The reviewer accepts or declines, so the organization never approves its own request, and only an `active` assignment opens `GET /api/programmes/:programmeId/review` to that reviewer, for that programme only. The reviewer, the owner or an admin can revoke with `{ reason }`. `accept`, `decline` and `revoke` accept an optional `expectedVersion`; a stale value returns `409` and changes nothing. A reviewer can hold one `requested` or `active` assignment per programme at a time, and `declined` and `revoked` are final. Each change appends a numbered version to the assignment's `history` and an `auditor_assignment_*` audit event with the actor and time, in one transaction; earlier versions are never rewritten. Missing and out-of-scope programmes and assignments both return `404`. List routes return at most 100 assignments, newest first. An assignment records oversight only and makes no finding about the organization.
+Funding commitments are a separate lifecycle from aid records: creating a commitment never writes an
+aid record or disbursement batch. Amounts are held in four independently revised fields —
+`committedAmount`, `approvedAmount`, `allocatedAmount`, and `disbursedAmount` — and every correction
+appends a versioned change with actor, timestamp, and reason rather than overwriting history.
+Commitments are scoped to the acting wallet's active organization; admins may target any existing
+organization and may list across organizations. Commitment state changes are recorded in
+`audit_events` with actions `funding_commitment_created` and `funding_commitment_amended`.
 
 The two public read-only routes, `GET /api/transparency` and `GET /api/records/:id`, are documented in detail in [Public API](public-api.md), including the public field allowlist, pagination, and status codes.
 
