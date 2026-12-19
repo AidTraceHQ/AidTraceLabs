@@ -3,14 +3,107 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Pool, type PoolClient, type PoolConfig } from 'pg';
+import { Client, Pool, type PoolClient, type PoolConfig } from 'pg';
 
 const migrationDirectory = fileURLToPath(new URL('../migrations/', import.meta.url));
-const migrationUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
-if (!migrationUrl) {
-  throw new Error('DATABASE_URL or DATABASE_URL_UNPOOLED is required to run migrations.');
+
+const MIGRATION_SETUP_DOCS =
+  'the "Migrations and administrator seed" section of docs/deployment.md';
+
+export class MigrationTargetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MigrationTargetError';
+  }
 }
-const resolvedMigrationUrl: string = migrationUrl;
+
+type DatabaseTarget = { host: string; port: number; database: string };
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
+// The host, port and database pg would connect to; never the credentials. A Client resolves
+// its connection parameters in the constructor and does not connect until connect() is called.
+function databaseTarget(variable: string, connectionString: string): DatabaseTarget {
+  let parameters: Client;
+  try {
+    parameters = new Client({ connectionString });
+  } catch {
+    // The parser error can echo part of the input, so report only the variable name.
+    throw new MigrationTargetError(`${variable} is not a valid PostgreSQL connection string.`);
+  }
+
+  let host = parameters.host.toLowerCase().replace(/\.$/, '');
+  if (LOOPBACK_HOSTS.has(host)) {
+    host = 'localhost';
+  }
+  // Neon serves the pooled and direct endpoints of one branch as
+  // ep-<id>-pooler.<region>.neon.tech and ep-<id>.<region>.neon.tech.
+  if (host.endsWith('.neon.tech')) {
+    host = host.replace(/^([^.]+)-pooler\./, '$1.');
+  }
+  return { host, port: parameters.port, database: parameters.database ?? '' };
+}
+
+export function assertSameMigrationTarget(migrationUrl: string, runtimeUrl: string): void {
+  const migration = databaseTarget('DATABASE_URL_UNPOOLED', migrationUrl);
+  const runtime = databaseTarget('DATABASE_URL', runtimeUrl);
+  const differences = [
+    migration.host !== runtime.host && 'host',
+    migration.port !== runtime.port && 'port',
+    migration.database !== runtime.database && 'database name',
+  ].filter((difference): difference is string => Boolean(difference));
+  if (differences.length === 0) return;
+
+  throw new MigrationTargetError(
+    'DATABASE_URL_UNPOOLED and DATABASE_URL point at different databases ' +
+      `(different ${differences.join(', ')}). Migrations would change a database the API does ` +
+      'not use. Point both at the same database: DATABASE_URL_UNPOOLED with the ' +
+      'aidtrace_migration login and DATABASE_URL with the aidtrace_runtime login. The pooled ' +
+      `and direct endpoints of the same Neon branch are accepted. See ${MIGRATION_SETUP_DOCS}.`,
+  );
+}
+
+export function resolveMigrationUrl(environment: NodeJS.ProcessEnv = process.env): string {
+  const migrationUrl = environment.DATABASE_URL_UNPOOLED;
+  const runtimeUrl = environment.DATABASE_URL;
+  if (migrationUrl && runtimeUrl) {
+    assertSameMigrationTarget(migrationUrl, runtimeUrl);
+  }
+  const url = migrationUrl || runtimeUrl;
+  if (!url) {
+    throw new Error('DATABASE_URL or DATABASE_URL_UNPOOLED is required to run migrations.');
+  }
+  return url;
+}
+
+// Raised by the role guard in migrations/005_audit_events_append_only.sql. Applied migrations
+// are checksummed and must not be edited, so the explanation is added here instead.
+export const MIGRATION_ROLE_GUARD_MESSAGE = 'Run this migration as aidtrace_migration.';
+
+export class MigrationRoleError extends Error {
+  constructor(
+    readonly version: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `Migration ${version} must be applied by the aidtrace_migration role, but the migration ` +
+        'connection uses a different role. Migrations connect with DATABASE_URL_UNPOOLED ' +
+        '(DATABASE_URL is used only when DATABASE_URL_UNPOOLED is unset); set ' +
+        'DATABASE_URL_UNPOOLED to the aidtrace_migration login. Do not give the runtime role ' +
+        `migration privileges. See ${MIGRATION_SETUP_DOCS}.`,
+      options,
+    );
+    this.name = 'MigrationRoleError';
+  }
+}
+
+function isMigrationRoleGuardError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === 'P0001' &&
+    error.message === MIGRATION_ROLE_GUARD_MESSAGE
+  );
+}
 
 // Bounds a migration that would otherwise wait on a lock or a stalled connection forever.
 // Mirrors the runtime (server/db.ts) and seed (scripts/seed-admin.ts) pools.
@@ -187,6 +280,9 @@ export async function runMigrations(pool: Pool, options: MigrationOptions = {}):
         );
         console.error(JSON.stringify(error.duplicates, null, 2));
       }
+      if (isMigrationRoleGuardError(error)) {
+        throw new MigrationRoleError(migration.version, { cause: error });
+      }
       throw error;
     }
     console.log(`Applied migration ${migration.version}.`);
@@ -196,7 +292,7 @@ export async function runMigrations(pool: Pool, options: MigrationOptions = {}):
 }
 
 export async function migrate(options: MigrationOptions = {}): Promise<string[]> {
-  const pool = createMigrationPool(resolvedMigrationUrl);
+  const pool = createMigrationPool(resolveMigrationUrl());
   try {
     return await runMigrations(pool, options);
   } finally {
