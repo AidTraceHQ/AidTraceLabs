@@ -21,6 +21,11 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `POST /api/records/:id/verify`                                     | Authenticated, CSRF                           | Request a verification check.                                                                        |
 | `POST /api/payment-imports/preview`                                | Active organization member or admin, CSRF     | Validate a payment CSV preview without writing records or starting verification.                     |
 | `POST /api/payment-imports/commit`                                 | Active organization member or admin, CSRF     | Atomically commit a valid preview/CSV using an idempotent retry key; records stay `unverified`.      |
+| `POST /api/disbursement-batches`                                   | Active organization member or admin, CSRF     | Create a draft disbursement batch for the session's active organization and programme.               |
+| `GET /api/disbursement-batches/:batchId`                           | Active organization member or admin           | Return a batch with linked records and per-asset totals.                                             |
+| `POST /api/disbursement-batches/:batchId/records/:recordId`        | Active organization member or admin, CSRF     | Link an aid record to a draft or open batch.                                                         |
+| `DELETE /api/disbursement-batches/:batchId/records/:recordId`      | Active organization member or admin, CSRF     | Unlink an aid record from a draft or open batch.                                                     |
+| `PATCH /api/disbursement-batches/:batchId/state`                   | Active organization member or admin, CSRF     | Transition batch state: draft→open→reconciled                                                        | cancelled, cancelled→draft. |
 | `GET /api/admin/roles`                                             | Admin                                         | Filter and page role assignments.                                                                    |
 | `POST /api/admin/roles`                                            | Admin, CSRF                                   | Assign a role.                                                                                       |
 | `DELETE /api/admin/roles/:address`                                 | Admin, CSRF                                   | Remove a role assignment.                                                                            |
@@ -56,6 +61,8 @@ Every record in list, single-record, create, edit, verify and void responses inc
 
 When a per-IP rate limit is exceeded, the API responds with HTTP `429`, a `Retry-After` header, and `{ "error": "Too many requests. Wait a few minutes and try again.", "code": "rate_limit_exceeded" }`.
 
+Disbursement batches group aid records under one organization and programme. A batch starts in `draft`, moves to `open` when ready for disbursement, then to `reconciled` or `cancelled`; a `cancelled` batch can return to `draft`. Only `draft` and `open` batches accept linked records, and each record must belong to the batch's organization and network. Linking, unlinking, and state transitions run in one transaction and append `disbursement_batch_*` audit events with the actor and time. Batch records are storage-only: the API never reads Horizon, never signs or submits payments, and never triggers verification.
+
 Funding commitments have no endpoint. The stage amounts and append-only history described in [funding lifecycle and budget controls](funding-lifecycle.md) are not stored in the database and are not returned by any route.
 
-See the route handlers in `server/auth.ts`, `server/records.ts` and `server/auditor-assignments.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts` and `tests/auditor-assignments-api.test.ts`.
+See the route handlers in `server/auth.ts`, `server/records.ts`, `server/auditor-assignments.ts` and `server/disbursements.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts`, `tests/auditor-assignments-api.test.ts` and `tests/disbursements-api.test.ts`.
