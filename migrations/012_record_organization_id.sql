@@ -107,14 +107,11 @@ BEGIN
     FROM organizations o
     WHERE o.wallet_address = NEW.organization_wallet;
 
-    IF resolved_org_id IS NULL THEN
-      RAISE EXCEPTION
-        'Cannot map aid record %: organization_wallet % has no matching organization',
-        COALESCE(NEW.id, '<new>'),
-        COALESCE(NEW.organization_wallet, '<null>');
+    -- Leave NEW.organization_id NULL when no organization matches so PostgreSQL's
+    -- foreign key constraint raises SQLSTATE 23503 instead of a trigger P0001.
+    IF resolved_org_id IS NOT NULL THEN
+      NEW.organization_id := resolved_org_id;
     END IF;
-
-    NEW.organization_id := resolved_org_id;
   END IF;
   RETURN NEW;
 END;

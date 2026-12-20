@@ -289,6 +289,7 @@ function publicRecord(record: AidRecord, consent: boolean): AidRecord {
   if (consent) return record;
   return {
     ...record,
+    organizationId: undefined,
     recipient:
       'Beneficiary-' +
       createHmac('sha256', pseudonymSecret)

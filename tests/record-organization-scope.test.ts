@@ -228,7 +228,7 @@ integration('record organization_id migration and backfill (PostgreSQL)', () => 
     expect(recRow.rows[0]?.organization_id).toBe(expectedOrgId);
   });
 
-  it('fails with diagnostics when an aid_records row cannot be mapped to an organization', async () => {
+  it('rejects unmapped aid_records with foreign key violation and includes backfill diagnostics in migration', async () => {
     const missingOrgWallet = Keypair.random().publicKey();
     await expect(
       owner.query(
@@ -238,7 +238,7 @@ integration('record organization_id migration and backfill (PostgreSQL)', () => 
          ) VALUES ($1, $2, 'Recipient', $3, 'Clean water', 50000000, 'XLM', 'testnet', '2026-02-01', 'unverified', $4)`,
         ['rec-unmapped-' + randomBytes(4).toString('hex'), missingOrgWallet, recipient, orgWallet],
       ),
-    ).rejects.toThrow(/Cannot map aid record .* has no matching organization/);
+    ).rejects.toMatchObject({ code: '23503' });
 
     const migrationSql = await readFile(
       path.resolve('migrations/012_record_organization_id.sql'),
