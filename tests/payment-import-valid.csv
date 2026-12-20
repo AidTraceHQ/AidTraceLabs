@@ -1,0 +1,5 @@
+recipient,recipientAddress,purpose,amount,asset,assetIssuer,network,txHash,date,note,recipientConsent
+Household A,GCENEM4ILNFZOEE3QG2ZYWUPYQMJRZNURPBBYJWPAA6YEHDQNUUPIMUC,Emergency food parcel,25,XLM,,testnet,133ba5ae9e352278d29e36c54b8463b212df0e2be7dc18441855bda89268f940,2026-12-01,Synthetic fixture row,true
+Household B,GDWNQTX6QUFFUOJDFHBOJGX777XAE33R5BBSNHMUPT2DRT7RHI7DRE2A,"Water, sanitation and hygiene kit",12.5,XLM,,testnet,dd956db5fdad8f7d07fe9e52fe8c7453edd2e430be7027dfb0c28688e08c9ca5,2026-12-02,"Quoted, with a comma",false
+Household C,GATRDUGKRBEN7EGGCJXY75ZT4GK2DPIBC43AKL7PVVUUJPTUEQAJ44BK,School supplies,40,USDC,GAZNNBA237RBOXFGDWBVAQLOF4DEASWQCWF2IVE57TW6SQCX6RNLL4EG,testnet,8f94cbc447825b61ed3a0eb02832a575aded85edfbab5baeb744b050e61aa3ac,2026-12-03,Issued asset row,true
+Household D,GDHSAUVR4BDI6FERG3KPEMS73SJZHKDA43NLI42SKQHZ6G7SSMUDMAJ3,Smallest amount boundary,0.0000001,XLM,,testnet,,2026-12-04,No transaction hash yet,
