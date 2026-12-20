@@ -4,7 +4,8 @@ This page documents how AidTrace handles independent reviewer assignments, confl
 boundaries, review reports, dispute history, append-only versioned corrections, risk indicators,
 and assigned auditor evidence access. It is grounded in `server/auditor-assignments.ts`,
 `server/auditor-evidence-access.ts`, `server/risk-indicators.ts`,
-`migrations/029_auditor_assignments.sql`, and `migrations/027_disputes.sql`.
+`migrations/026_verification_reports.sql`, `migrations/027_disputes.sql`,
+and `migrations/029_auditor_assignments.sql`.
 
 For payment verification boundaries, see
 [Payment verification and reconciliation](payment-verification-and-reconciliation.md). For public
@@ -127,13 +128,42 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
 
 ## Review reports and versioned corrections
 
-- **Implemented today:** Active reviewers can inspect programme metadata and disbursement batches
-  through `GET /api/programmes/:programmeId/review`, and all assignment state transitions are
-  recorded as append-only versions with audit events.
-- **Planned (`#283` — not yet implemented on `main`):** Structured independent review reports with
-  append-only correction versions are tracked in `#283`. When implemented, corrections will append
-  new numbered report versions rather than overwriting prior versions, and private reports will
-  remain restricted to authorized parties rather than published to public transparency endpoints.
+- **Implemented today:** The `verification_reports` and `verification_report_versions` tables
+  (`migrations/026_verification_reports.sql`) provide append-only, versioned independent review
+  reports with database triggers forbidding `UPDATE`/`DELETE`. Active reviewers can inspect
+  programme metadata and disbursement batches through `GET /api/programmes/:programmeId/review`,
+  and all assignment state transitions are recorded as append-only versions with audit events.
+- **Planned (`#283` — not yet implemented on `main`):** HTTP endpoints for submitting and
+  retrieving structured verification reports. When implemented, corrections will append new
+  numbered report versions rather than overwriting prior versions, and private reports will remain
+  restricted to authorized parties rather than published to public transparency endpoints.
+
+## Assigned auditor evidence access
+
+Implemented today in `server/auditor-evidence-access.ts` (`#470`).
+
+An assigned, non-conflicted auditor can download the evidence of an organization whose programme
+they actively review:
+
+- **Active assignment required.** `GET`-style read access is granted only while the auditor's
+  wallet holds an `active` assignment for a programme of the evidence's organization.
+  `requested`, `declined`, and `revoked` assignments grant nothing.
+- **No conflicts.** A wallet that is a member of the organization is conflicted and is denied,
+  even if an assignment row exists; structural independence is also enforced when assignments are
+  created in `server/auditor-assignments.ts`.
+- **Read-only surface.** The module exposes a download only. There is no upload, edit, or delete
+  path, and the underlying storage adapter provides read-only methods (`getMetadata`,
+  `readBytes`), so an auditor cannot modify or remove evidence files.
+- **Private files stay private.** Responses never include the storage key or storage URL, and
+  missing, unavailable, or unauthorized evidence all answer `404`, so a guessed ID reveals
+  nothing.
+- **Access is audited.** Every download writes an `evidence_downloaded` audit event with the
+  actor, evidence, organization, and access basis in the same request; if the audit event cannot
+  be written, no file is released. Audit wording describes the access neutrally and never labels
+  an organization fraudulent.
+- **Risk indicators stay signals.** Rules in `server/risk-indicators.ts` explain their trigger
+  with the exact notice that they are automated prompts for human review, not findings of
+  wrongdoing.
 
 ## Assigned auditor evidence access
 
