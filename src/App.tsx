@@ -15,7 +15,7 @@ import {
 import { readThemePreference, writeThemePreference, type Theme } from './theme-preference';
 import { localDateString } from './date';
 import { formatAmount } from './amount';
-import { createToastScheduler } from './toast';
+import { buildCsv } from './csv';
 import { streamStatusLabel, verificationAnnouncement } from './live-region';
 import {
   OrganizationSwitcher,
@@ -1421,25 +1421,7 @@ export default function App() {
         'records',
       );
       const rows = result.data.records || [];
-      const columns = [
-        'recipient',
-        'recipientAddress',
-        'purpose',
-        'amount',
-        'asset',
-        'network',
-        'txHash',
-        'date',
-        'organization',
-        'status',
-      ];
-      const escape = (value: unknown) => '"' + String(value ?? '').replace(/"/g, '""') + '"';
-      const csv = [
-        columns.join(','),
-        ...rows.map((record) =>
-          columns.map((column) => escape(record[column as keyof AidRecord])).join(','),
-        ),
-      ].join('\r\n');
+      const csv = buildCsv(rows);
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
