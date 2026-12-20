@@ -1453,6 +1453,9 @@ export default function App() {
 
   return (
     <div className={`app${dark ? ' dark' : ''}`}>
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <header className="topbar">
         <a
           className="brand"
@@ -1542,7 +1545,7 @@ export default function App() {
         </span>
       </div>
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section className="hero">
           <p className="eyebrow">
             <ShieldCheck size={14} /> TRANSPARENT AID. PUBLIC EVIDENCE.
