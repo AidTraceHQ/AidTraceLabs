@@ -1,3 +1,4 @@
+import { createDeliveryRecordsRouter } from './delivery-records.js';
 import { integerEnvironmentVariable } from './environment.js';
 import express, { type ErrorRequestHandler } from 'express';
 import { auditorAssignmentRouter } from './auditor-assignments.js';
@@ -106,3 +107,6 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
 app.use(errorHandler);
 
 export { app };
+
+// Organization-reported delivery records (#271)
+// app.use(createDeliveryRecordsRouter());
