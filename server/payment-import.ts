@@ -243,6 +243,7 @@ function summarizePreview(rows: PreviewRow[]): PaymentImportPreview {
 async function analyzePaymentImportCsv(
   organizationWallet: string,
   csv: string,
+  { checkExistingRecords = true }: { checkExistingRecords?: boolean } = {},
 ): Promise<{ preview: PaymentImportPreview; inputs: ImportRecordInput[] }> {
   if (Buffer.byteLength(csv, 'utf8') > MAX_PAYMENT_IMPORT_BYTES) {
     throw new PaymentImportRequestError(413, 'CSV file exceeds the 64 KB limit.');
@@ -357,7 +358,7 @@ async function analyzePaymentImportCsv(
         .filter((hash): hash is string => typeof hash === 'string' && hash.length > 0),
     ),
   ];
-  if (hashes.length > 0) {
+  if (checkExistingRecords && hashes.length > 0) {
     const existing = await pool.query<{ network: string; tx_hash: string }>(
       `SELECT network, tx_hash
        FROM aid_records
@@ -653,9 +654,12 @@ router.post(commitPaths, noStore, ...importBodyParsers, async (request, response
   let inputs: ImportRecordInput[] = [];
   if ('csv' in source) {
     try {
+      // Rows that already exist are rejected inside the transaction, after the retry-key
+      // lookup; checking them here would turn a same-key retry into a 400 instead of a replay.
       const { preview, inputs: csvInputs } = await analyzePaymentImportCsv(
         organizationWallet,
         source.csv,
+        { checkExistingRecords: false },
       );
       if (!preview.valid) {
         error(response, 400, 'Import contains invalid rows.', { errors: preview.errors });
