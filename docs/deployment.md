@@ -9,7 +9,7 @@ for a deployment you operate yourself.
 
 ## Hosting options
 
-Run the Express API on a Node.js 20+ host/container/VM connected to PostgreSQL, and serve the Vite build from a static host or the same reverse proxy. Prefer a same-origin HTTPS proxy for `/api`; the session cookie is Secure, HttpOnly, and SameSite=Lax. A cross-site frontend/API deployment may require cookie/CORS design changes and browser verification.
+Run the Express API on a Node.js 20 or newer host/container/VM connected to PostgreSQL, and serve the Vite build from a static host or the same reverse proxy. Node 20 is the enforced minimum runtime; CI additionally verifies Node 22 because the hosted demo deploys on Node 22 (see [Demo deployment on Vercel](demo-deployment.md)). Prefer a same-origin HTTPS proxy for `/api`; the session cookie is Secure, HttpOnly, and SameSite=Lax. A cross-site frontend/API deployment may require cookie/CORS design changes and browser verification.
 
 `Dockerfile` builds the API. `docker-compose.yml` describes a local API, Vite web server, and PostgreSQL service. Docker is unavailable in the current environment, so Compose has not been run or verified.
 
