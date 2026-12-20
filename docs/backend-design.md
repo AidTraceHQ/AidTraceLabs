@@ -289,3 +289,25 @@ Verified and mismatch results may be cached for one hour. Pending and other stat
 ## Verification Evidence
 
 The executable checks are `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build`, and the aggregate `npm run check` (typecheck, lint, test, build). The backend tests use Supertest/Vitest and mocked Horizon calls; when `TEST_DATABASE_URL` is configured, database integration tests use the guarded test endpoint. Local Docker Compose, production hosting, browser-level Freighter journeys, and the admin seed require their respective environment/account prerequisites and must not be inferred from unit or API test results.
+
+## Audit entity links
+
+`audit_events` carries three optional link columns (migration 013): `entity_type`,
+`entity_id`, and `organization_wallet`. The pair `(entity_type, entity_id)` must be
+set together or not at all, so legacy rows written before the columns existed stay
+valid. `entity_type` is restricted to organization-scoped entities — programme,
+programme budget, budget allocation, aid record, organization, report — and
+`entity_id` may never use the public `Beneficiary-…` pseudonym namespace, keeping
+beneficiary identifiers out of audit metadata. `organization_wallet` scopes a row
+to one organization's private audit space and references `organizations`.
+
+`organization_members` (wallet, organization, role, added_by) records which
+wallets may act inside an organization without shared wallets. The organization
+wallet itself is an implicit member; explicit self-membership rows are rejected.
+
+Runtime audit access stays append-only: besides the existing grant posture, a
+row-level trigger rejects `UPDATE` and `DELETE` on `audit_events` for any role.
+Server-side, `writeAudit` validates entity references through
+`server/audit-entities.ts` and enforces organization membership before inserting
+a linked row. Public record privacy is unchanged: the transparency projection
+never exposes audit rows or entity links.
