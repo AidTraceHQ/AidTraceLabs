@@ -165,6 +165,33 @@ they actively review:
   with the exact notice that they are automated prompts for human review, not findings of
   wrongdoing.
 
+## Assigned auditor evidence access
+
+Implemented today in `server/auditor-evidence-access.ts` (`#470`).
+
+An assigned, non-conflicted auditor can download the evidence of an organization whose programme
+they actively review:
+
+- **Active assignment required.** `GET`-style read access is granted only while the auditor's
+  wallet holds an `active` assignment for a programme of the evidence's organization.
+  `requested`, `declined`, and `revoked` assignments grant nothing.
+- **No conflicts.** A wallet that is a member of the organization is conflicted and is denied,
+  even if an assignment row exists; structural independence is also enforced when assignments are
+  created in `server/auditor-assignments.ts`.
+- **Read-only surface.** The module exposes a download only. There is no upload, edit, or delete
+  path, and the underlying storage adapter provides read-only methods (`getMetadata`,
+  `readBytes`), so an auditor cannot modify or remove evidence files.
+- **Private files stay private.** Responses never include the storage key or storage URL, and
+  missing, unavailable, or unauthorized evidence all answer `404`, so a guessed ID reveals
+  nothing.
+- **Access is audited.** Every download writes an `evidence_downloaded` audit event with the
+  actor, evidence, organization, and access basis in the same request; if the audit event cannot
+  be written, no file is released. Audit wording describes the access neutrally and never labels
+  an organization fraudulent.
+- **Risk indicators stay signals.** Rules in `server/risk-indicators.ts` explain their trigger
+  with the exact notice that they are automated prompts for human review, not findings of
+  wrongdoing.
+
 ## Dispute history
 
 - **Implemented today (`migrations/027_disputes.sql`, `#284`):** The `disputes` table lets an actor
