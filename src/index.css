@@ -33,6 +33,11 @@ select {
 button {
   cursor: pointer;
 }
+select {
+  padding: 6px 10px;
+  min-height: 24px;
+  min-width: 24px;
+}
 a {
   color: inherit;
   text-decoration: none;
@@ -190,8 +195,8 @@ textarea:focus-visible {
 .icon-button {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
@@ -298,6 +303,8 @@ textarea:focus-visible {
   padding: 10px 14px;
   font-size: 11px;
   font-weight: 700;
+  min-height: 44px;
+  min-width: 44px;
 }
 .tab.active {
   border-color: #d9d4ff;
@@ -477,7 +484,8 @@ td small.subcell {
   font-size: inherit;
   font-weight: 800;
   letter-spacing: inherit;
-  padding: 0;
+  padding: 6px 10px;
+  min-height: 24px;
 }
 .status {
   display: inline-flex;
@@ -533,6 +541,8 @@ td small.subcell {
   color: #6255d7;
   font-size: 10px;
   font-weight: 800;
+  padding: 6px 10px;
+  min-height: 24px;
 }
 .muted {
   color: var(--muted);
@@ -545,6 +555,9 @@ td small.subcell {
   color: #6255d7;
   font-size: 10px;
   font-weight: 800;
+  padding: 6px 10px;
+  min-height: 24px;
+  min-width: 24px;
 }
 .empty-state {
   display: grid;
@@ -773,6 +786,15 @@ td small.subcell {
   font-size: 10px;
   line-height: 1.7;
   margin: 15px 0;
+}
+.field-error {
+  color: #b43d4b;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.dark .field-error {
+  color: #ff858e;
 }
 .form-hint svg {
   flex-shrink: 0;
@@ -1151,6 +1173,8 @@ td small.subcell {
   .tab {
     padding: 9px 10px;
     font-size: 10px;
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 @media (max-width: 420px) {
