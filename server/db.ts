@@ -1,6 +1,11 @@
 import './environment.js';
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 
+// The latest migration version this build of the application was written against.
+// Update this constant whenever a new migration is added so the readiness check
+// rejects any deployment that has not yet applied the required schema changes.
+export const REQUIRED_SCHEMA_VERSION = '007_verification_network_reference';
+
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
@@ -64,4 +69,56 @@ export async function withTransaction<T>(
   } finally {
     client.release(broken);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Schema-aware readiness check
+// ---------------------------------------------------------------------------
+
+export type ReadinessStatus =
+  | { ready: true; version: string }
+  | { ready: false; status: 'schema_outdated' | 'schema_missing' | 'db_unavailable'; version: string | null };
+
+/**
+ * Reports whether the application is ready to serve traffic.
+ *
+ * Ready means two things simultaneously:
+ *   1. The database is reachable (a cheap query succeeds within the pool's
+ *      statement_timeout).
+ *   2. The latest applied migration version recorded in schema_migrations
+ *      is at least REQUIRED_SCHEMA_VERSION (string comparison on the
+ *      zero-padded numeric prefix keeps ordering correct).
+ *
+ * The response intentionally exposes only the latest applied migration
+ * identifier — no connection strings, hostnames, passwords, or row data.
+ *
+ * Accepts an optional pool parameter so tests can inject a disposable pool
+ * pointed at a temporary database without touching the global singleton.
+ */
+export async function checkReadiness(
+  dbPool: Pick<Pool, 'query'> = pool,
+): Promise<ReadinessStatus> {
+  let latestVersion: string | null = null;
+
+  try {
+    const result = await dbPool.query<{ version: string }>(
+      `SELECT version
+       FROM schema_migrations
+       ORDER BY version DESC
+       LIMIT 1`,
+    );
+    latestVersion = result.rows[0]?.version ?? null;
+  } catch {
+    return { ready: false, status: 'db_unavailable', version: null };
+  }
+
+  if (latestVersion === null) {
+    return { ready: false, status: 'schema_missing', version: null };
+  }
+
+  if (latestVersion < REQUIRED_SCHEMA_VERSION) {
+    return { ready: false, status: 'schema_outdated', version: latestVersion };
+  }
+
+  return { ready: true, version: latestVersion };
 }

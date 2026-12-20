@@ -147,4 +147,33 @@ The UI/API support testnet and mainnet selection. Use testnet for development an
 
 ## Operations still required
 
-Configure PostgreSQL network restrictions, monitoring, rate limits for public reads, and database readiness checks. Encrypted backups and the isolated restore procedure are documented above, but a hosted-provider backup and a production-like restore have not been exercised as part of this repository work. `/api/_healthcheck` reports process liveness only. Production hosting and browser cookie behavior have not been exercised.
+Configure PostgreSQL network restrictions, monitoring, rate limits for public reads, and database readiness checks. Encrypted backups and the isolated restore procedure are documented above, but a hosted-provider backup and a production-like restore have not been exercised as part of this repository work. Production hosting and browser cookie behavior have not been exercised.
+
+## Health and readiness endpoints
+
+Two endpoints serve different probing purposes and must be configured separately in deployment infrastructure.
+
+### `GET /api/_healthcheck` — process liveness
+
+Returns `200 { ok: true, service: "aidtrace-wallet-api" }` whenever the Node.js process is running. It does not touch the database. Use this for liveness probes (Kubernetes `livenessProbe`, Docker `HEALTHCHECK`) that only need to know whether the process should be restarted.
+
+### `GET /api/_ready` — schema-aware readiness
+
+Returns `200 { ok: true, version }` only when two conditions both hold:
+
+1. The database is reachable (a lightweight query to `schema_migrations` succeeds).
+2. The latest applied migration version recorded in `schema_migrations` is at least the version the current build requires (`REQUIRED_SCHEMA_VERSION` in `server/db.ts`).
+
+Returns `503 { ok: false, status, version }` otherwise, where `status` is one of:
+
+| `status` | Meaning |
+|---|---|
+| `schema_outdated` | Database is reachable but the latest applied migration is older than required. Run `npm run db:migrate` before routing traffic to this instance. |
+| `schema_missing` | Database is reachable but `schema_migrations` has no rows. Migrations have not been applied. |
+| `db_unavailable` | The database could not be reached within the connection timeout. |
+
+The response exposes only the latest applied migration identifier — never connection strings, hostnames, passwords, or row data.
+
+Use `/api/_ready` for readiness probes (Kubernetes `readinessProbe`, load-balancer health checks) that must gate traffic on a fully initialised deployment. Run `npm run db:migrate` as a deployment step before starting new instances so readiness is satisfied before the instance receives requests.
+
+Both endpoints share the `PUBLIC_READ_RATE_LIMIT_MAX` per-IP rate limit.
