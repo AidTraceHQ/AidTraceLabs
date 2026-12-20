@@ -18,6 +18,10 @@ import { formatAmount } from './amount';
 import { createToastScheduler } from './toast';
 import { streamStatusLabel, verificationAnnouncement } from './live-region';
 import {
+  OrganizationSwitcher,
+  type OrganizationOption,
+} from './organizations/OrganizationSwitcher';
+import {
   HORIZON_ACTIVITY_PAGE_SIZE,
   mergeActivityItems,
   parseHorizonActivityPage,
@@ -48,14 +52,41 @@ import './fullstack.css';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
+type RecordFormField =
+  | 'recipient'
+  | 'recipientAddress'
+  | 'purpose'
+  | 'amount'
+  | 'assetCode'
+  | 'assetIssuer'
+  | 'date'
+  | 'txHash';
+const recordFormErrorMessages: Record<RecordFormField, string> = {
+  recipient: 'Enter a recipient name.',
+  recipientAddress: 'Enter the beneficiary Stellar public address (G…).',
+  purpose: 'Enter a purpose.',
+  amount: 'Enter a positive amount.',
+  assetCode: 'Enter an asset code.',
+  assetIssuer: 'Enter the asset issuer Stellar address (G…).',
+  date: 'Choose a disbursement date.',
+  txHash: 'A Stellar transaction hash must contain exactly 64 hexadecimal characters.',
+};
 type Verification = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
 type LedgerTotal = { status: Verification; asset: string; amount: string };
 type Session = {
   address: string;
   network: Network;
   role: Role;
+  activeOrganization: string | null;
   expiresAt: string;
   csrfToken: string;
+};
+type OrganizationMembership = {
+  organizationWallet: string;
+  organizationName: string;
+  memberWallet: string;
+  grantedBy: string;
+  createdAt?: string;
 };
 type AidRecord = {
   id: string;
@@ -256,6 +287,12 @@ export default function App() {
   );
   const [records, setRecords] = useState<AidRecord[]>([]);
   const [organizationOptions, setOrganizationOptions] = useState<string[]>([]);
+  const [authorizedOrganizations, setAuthorizedOrganizations] = useState<OrganizationOption[]>([]);
+  const [organizationLoading, setOrganizationLoading] = useState(false);
+  const [organizationError, setOrganizationError] = useState('');
+  const [organizationMemberships, setOrganizationMemberships] = useState<OrganizationMembership[]>(
+    [],
+  );
   const [assetOptions, setAssetOptions] = useState<string[]>([]);
   const [ledgerTotals, setLedgerTotals] = useState<LedgerTotal[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
@@ -330,6 +367,12 @@ export default function App() {
     recipientConsent: false,
   });
   const [formPristine, setFormPristine] = useState(form);
+  const [recordFieldError, setRecordFieldError] = useState<{
+    field: RecordFormField;
+    message: string;
+  } | null>(null);
+  const recordFieldRefs = useRef<Partial<Record<RecordFormField, HTMLElement | null>>>({});
+  const assetCodeInputRef = useRef<HTMLInputElement>(null);
   const formIsDirty = useMemo(
     () =>
       form.recipient !== formPristine.recipient ||
@@ -347,9 +390,13 @@ export default function App() {
   );
   const [roleAddress, setRoleAddress] = useState('');
   const [roleValue, setRoleValue] = useState<Role>('organization');
+  const [memberAddress, setMemberAddress] = useState('');
+  const [membershipOrganization, setMembershipOrganization] = useState('');
   const [auditAction, setAuditAction] = useState('all');
   const [auditSearch, setAuditSearch] = useState('');
   const [voidReason, setVoidReason] = useState('');
+  const [voidReasonError, setVoidReasonError] = useState('');
+  const voidReasonInputRef = useRef<HTMLTextAreaElement>(null);
   const pageSize = 10;
   const transparencyRequestId = useRef(0);
   const ledgerSeenCursors = useRef(new Set<string>());
@@ -368,9 +415,35 @@ export default function App() {
   const closeDetail = useCallback(() => {
     setSelected(null);
     setRecordConflictId(null);
+    setVoidReasonError('');
   }, []);
   useDialogFocus(showForm, formDialogRef, closeForm, '#add-record');
   useDialogFocus(!!selected, detailDialogRef, closeDetail, `[data-record-id="${selected?.id}"]`);
+  useLayoutEffect(() => {
+    if (form.asset === '') assetCodeInputRef.current?.focus();
+  }, [form.asset]);
+
+  function showRecordFieldError(field: RecordFormField, message: string) {
+    setError('');
+    setRecordFieldError({ field, message });
+    recordFieldRefs.current[field]?.focus();
+  }
+  function clearRecordFieldError(field: RecordFormField) {
+    setRecordFieldError((current) => (current?.field === field ? null : current));
+  }
+  function isRecordFormField(field: string): field is RecordFormField {
+    return Object.prototype.hasOwnProperty.call(recordFormErrorMessages, field);
+  }
+  function handleRecordFormInvalid(event: React.FormEvent<HTMLFormElement>) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const field = target.dataset.validationField;
+    if (!field || !isRecordFormField(field)) return;
+    event.preventDefault();
+    setError('');
+    setRecordFieldError({ field, message: recordFormErrorMessages[field] });
+    target.focus();
+  }
 
   const toastScheduler = useMemo(() => createToastScheduler(setToast), []);
   const notify = useCallback((text: string) => toastScheduler.show(text), [toastScheduler]);
@@ -543,6 +616,57 @@ export default function App() {
       setError(messageOf(e));
     }
   }, []);
+  const sessionAddress = session?.address;
+  useEffect(() => {
+    if (!sessionAddress) {
+      setAuthorizedOrganizations([]);
+      setOrganizationMemberships([]);
+      setOrganizationError('');
+      setOrganizationLoading(false);
+      return;
+    }
+    let active = true;
+    setOrganizationLoading(true);
+    void api
+      .get<{ organizations: OrganizationOption[]; activeOrganization: string | null }>(
+        '/api/organizations',
+      )
+      .then((result) => {
+        if (!active) return;
+        setAuthorizedOrganizations(result.data.organizations);
+        setSession((current) =>
+          current?.address === sessionAddress &&
+          current.activeOrganization !== result.data.activeOrganization
+            ? { ...current, activeOrganization: result.data.activeOrganization }
+            : current,
+        );
+        setMembershipOrganization((current) =>
+          result.data.organizations.some((organization) => organization.walletAddress === current)
+            ? current
+            : result.data.organizations[0]?.walletAddress || '',
+        );
+      })
+      .catch((cause: unknown) => {
+        if (active) setOrganizationError(messageOf(cause));
+      })
+      .finally(() => {
+        if (active) setOrganizationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionAddress]);
+  const loadOrganizationMemberships = useCallback(async () => {
+    if (session?.role !== 'admin') return;
+    try {
+      const result = await api.get<{ memberships: OrganizationMembership[] }>(
+        '/api/admin/organization-memberships',
+      );
+      setOrganizationMemberships(result.data.memberships);
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }, [session?.role]);
   const loadRoles = useCallback(async (options: { append?: boolean } = {}) => {
     if (rolesRequestInFlight.current) return;
     rolesRequestInFlight.current = true;
@@ -591,6 +715,9 @@ export default function App() {
   useEffect(() => {
     if (session?.role === 'admin') void loadAudit();
   }, [session, loadAudit]);
+  useEffect(() => {
+    if (session?.role === 'admin') void loadOrganizationMemberships();
+  }, [session, loadOrganizationMemberships]);
   useEffect(() => {
     if (page === 'beneficiary' && session) void loadBeneficiaryRecords();
   }, [page, session, loadBeneficiaryRecords]);
@@ -900,6 +1027,35 @@ export default function App() {
       setBusy(false);
     }
   }
+  async function selectOrganization(organizationWallet: string) {
+    if (!session) return;
+    if (organizationWallet === session.activeOrganization) return;
+    setOrganizationLoading(true);
+    setOrganizationError('');
+    try {
+      const result = await api.post<{ activeOrganization: string | null }>(
+        '/api/organizations/active',
+        {
+          csrfToken: session.csrfToken,
+          organizationWallet,
+        },
+      );
+      if (result.data.activeOrganization !== organizationWallet) {
+        throw new Error('The active organization could not be confirmed. Try again.');
+      }
+      setSession((current) =>
+        current ? { ...current, activeOrganization: result.data.activeOrganization } : current,
+      );
+      setRecords([]);
+      setSelected(null);
+      setRecordConflictId(null);
+      await loadTransparency();
+    } catch (cause) {
+      setOrganizationError(messageOf(cause));
+    } finally {
+      setOrganizationLoading(false);
+    }
+  }
   async function disconnect(everywhere = false) {
     try {
       await api.post(everywhere ? '/api/auth/logout-everywhere' : '/api/auth/logout', {
@@ -934,25 +1090,29 @@ export default function App() {
   }
   async function saveRecord(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setRecordFieldError(null);
     if (!session) {
       setError('Connect your wallet first.');
       return;
     }
-    if (
-      !form.recipient.trim() ||
-      !form.purpose.trim() ||
-      !Number.isFinite(Number(form.amount)) ||
-      Number(form.amount) <= 0
-    ) {
-      setError('Enter a recipient, purpose and positive amount.');
+    if (!form.recipient.trim()) {
+      showRecordFieldError('recipient', recordFormErrorMessages.recipient);
+      return;
+    }
+    if (!form.purpose.trim()) {
+      showRecordFieldError('purpose', recordFormErrorMessages.purpose);
+      return;
+    }
+    if (!Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0) {
+      showRecordFieldError('amount', recordFormErrorMessages.amount);
       return;
     }
     if (!isAddress(form.recipientAddress)) {
-      setError('Enter the beneficiary Stellar public address (G…).');
+      showRecordFieldError('recipientAddress', recordFormErrorMessages.recipientAddress);
       return;
     }
     if (form.txHash && !/^[0-9a-fA-F]{64}$/.test(form.txHash.trim())) {
-      setError('A Stellar transaction hash must contain exactly 64 hexadecimal characters.');
+      showRecordFieldError('txHash', recordFormErrorMessages.txHash);
       return;
     }
     setBusy(true);
@@ -1006,9 +1166,12 @@ export default function App() {
   }
   async function voidRecord(record: AidRecord) {
     if (!voidReason.trim()) {
-      setError('Provide a reason before voiding this record.');
+      setError('');
+      setVoidReasonError('Provide a reason before voiding this record.');
+      voidReasonInputRef.current?.focus();
       return;
     }
+    setVoidReasonError('');
     try {
       const result = await api.post<{ record: AidRecord }>(
         '/api/records/' + encodeURIComponent(record.id) + '/void',
@@ -1019,6 +1182,7 @@ export default function App() {
       );
       await refreshRecordAfterAction(record.id, result.data.record);
       setVoidReason('');
+      setVoidReasonError('');
       setSelected(null);
       setRecordConflictId(null);
       await loadTransparency();
@@ -1096,6 +1260,45 @@ export default function App() {
       notify('Wallet role removed and audit-logged.');
     } catch (e) {
       setError(messageOf(e));
+    }
+  }
+  async function saveOrganizationMembership() {
+    if (!session) return;
+    try {
+      await api.post('/api/admin/organization-memberships', {
+        csrfToken: session.csrfToken,
+        organizationWallet: membershipOrganization,
+        memberWallet: memberAddress.trim(),
+      });
+      setMemberAddress('');
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership updated and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
+    }
+  }
+  async function removeOrganizationMembership(membership: OrganizationMembership) {
+    if (
+      !session ||
+      !window.confirm(
+        'Remove ' + short(membership.memberWallet) + ' from ' + membership.organizationName + '?',
+      )
+    )
+      return;
+    try {
+      await api.delete(
+        '/api/admin/organization-memberships/' +
+          encodeURIComponent(membership.organizationWallet) +
+          '/' +
+          encodeURIComponent(membership.memberWallet),
+        { csrfToken: session.csrfToken },
+      );
+      await loadOrganizationMemberships();
+      await loadAudit();
+      notify('Organization membership removed and audit-logged.');
+    } catch (cause) {
+      setError(messageOf(cause));
     }
   }
 
@@ -1181,12 +1384,12 @@ export default function App() {
   const otherStatusTotals = ledgerTotals
     .filter((total) => total.status !== 'verified')
     .map((total) => `${labelStatus(total.status)}: ${formatAmount(total.amount)} ${total.asset}`);
-  const canManageRecords = session?.role === 'organization' || session?.role === 'admin';
+  const canManageRecords = session?.role === 'admin' || Boolean(session?.activeOrganization);
   const canVoidSelected =
     !!selected &&
     !!session &&
     (session.role === 'admin' ||
-      (session.role === 'organization' && selected.organization === session.address));
+      (session.activeOrganization === selected.organization && !!session.activeOrganization));
   const selectedDifferences = selected?.verification?.differences || [];
   const selectedMismatchDetails = selected ? mismatchDetails(selected) : [];
   const environment = describeNetworkEnvironment(network);
@@ -1313,6 +1516,16 @@ export default function App() {
           )}
         </div>
       </header>
+
+      {session && (
+        <OrganizationSwitcher
+          organizations={authorizedOrganizations}
+          activeOrganization={session.activeOrganization}
+          loading={organizationLoading}
+          error={organizationError}
+          onSelect={(organizationWallet) => void selectOrganization(organizationWallet)}
+        />
+      )}
 
       <div className={`network-banner ${network}`} role="status" aria-live="polite">
         {environment.isTestnet ? (
@@ -1452,6 +1665,7 @@ export default function App() {
                     id="add-record"
                     onClick={() => {
                       setFormPristine(form);
+                      setRecordFieldError(null);
                       setShowForm(true);
                     }}
                   >
@@ -1917,7 +2131,10 @@ export default function App() {
               <div>
                 <p className="eyebrow">ADMINISTRATION</p>
                 <h2>Roles and audit history</h2>
-                <p>Role changes and record actions are enforced and recorded by the backend.</p>
+                <p>
+                  Role assignments, organization memberships and record actions are enforced and
+                  recorded by the backend.
+                </p>
               </div>
             </div>
             <div className="summary-grid">
@@ -1977,6 +2194,48 @@ export default function App() {
                 Assign role
               </button>
             </form>
+            <form
+              className="role-form membership-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveOrganizationMembership();
+              }}
+            >
+              <label>
+                Member wallet
+                <input
+                  value={memberAddress}
+                  onChange={(event) => setMemberAddress(event.target.value)}
+                  placeholder="G…"
+                  required
+                />
+              </label>
+              <label>
+                Organization
+                <select
+                  value={membershipOrganization}
+                  onChange={(event) => setMembershipOrganization(event.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    Choose an organization
+                  </option>
+                  {authorizedOrganizations.map((organization) => (
+                    <option key={organization.walletAddress} value={organization.walletAddress}>
+                      {organization.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="button primary"
+                type="submit"
+                disabled={!authorizedOrganizations.length}
+              >
+                <Plus size={14} />
+                Grant membership
+              </button>
+            </form>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -2029,6 +2288,39 @@ export default function App() {
                   Retry
                 </button>
               )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ORGANIZATION</th>
+                    <th>MEMBER WALLET</th>
+                    <th>GRANTED</th>
+                    <th>ACTION</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {organizationMemberships.map((membership) => (
+                    <tr key={`${membership.organizationWallet}:${membership.memberWallet}`}>
+                      <td>{membership.organizationName}</td>
+                      <td>{short(membership.memberWallet)}</td>
+                      <td>
+                        {membership.createdAt
+                          ? new Date(membership.createdAt).toLocaleString()
+                          : '—'}
+                      </td>
+                      <td>
+                        <button
+                          className="text-button danger-text"
+                          onClick={() => void removeOrganizationMembership(membership)}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <div className="toolbar">
               <label className="search">
@@ -2162,7 +2454,11 @@ export default function App() {
             }
           }}
         >
-          <form className="form modal-large" onSubmit={saveRecord}>
+          <form
+            className="form modal-large"
+            onSubmit={saveRecord}
+            onInvalidCapture={handleRecordFormInvalid}
+          >
             <div className="modal-head">
               <div>
                 <p className="eyebrow">PUBLISH AID RECORD</p>
@@ -2185,53 +2481,125 @@ export default function App() {
               <label>
                 Recipient name
                 <input
+                  id="record-recipient"
+                  ref={(element) => {
+                    recordFieldRefs.current.recipient = element;
+                  }}
                   value={form.recipient}
-                  onChange={(event) => setForm({ ...form, recipient: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, recipient: event.target.value });
+                    clearRecordFieldError('recipient');
+                  }}
                   required
                   maxLength={160}
+                  data-validation-field="recipient"
+                  aria-invalid={recordFieldError?.field === 'recipient' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'recipient' ? 'record-recipient-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'recipient' && (
+                  <span className="field-error" id="record-recipient-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Beneficiary Stellar address
                 <input
+                  id="record-recipient-address"
+                  ref={(element) => {
+                    recordFieldRefs.current.recipientAddress = element;
+                  }}
                   value={form.recipientAddress}
-                  onChange={(event) => setForm({ ...form, recipientAddress: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, recipientAddress: event.target.value });
+                    clearRecordFieldError('recipientAddress');
+                  }}
                   required
                   maxLength={56}
                   placeholder="G…"
+                  data-validation-field="recipientAddress"
+                  aria-invalid={recordFieldError?.field === 'recipientAddress' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'recipientAddress'
+                      ? 'record-recipient-address-error'
+                      : undefined
+                  }
                 />
+                {recordFieldError?.field === 'recipientAddress' && (
+                  <span className="field-error" id="record-recipient-address-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Purpose
                 <input
+                  id="record-purpose"
+                  ref={(element) => {
+                    recordFieldRefs.current.purpose = element;
+                  }}
                   value={form.purpose}
-                  onChange={(event) => setForm({ ...form, purpose: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, purpose: event.target.value });
+                    clearRecordFieldError('purpose');
+                  }}
                   required
                   maxLength={240}
+                  data-validation-field="purpose"
+                  aria-invalid={recordFieldError?.field === 'purpose' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'purpose' ? 'record-purpose-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'purpose' && (
+                  <span className="field-error" id="record-purpose-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Amount
                 <input
+                  id="record-amount"
+                  ref={(element) => {
+                    recordFieldRefs.current.amount = element;
+                  }}
                   type="number"
                   min="0.0000001"
                   step="0.0000001"
                   value={form.amount}
-                  onChange={(event) => setForm({ ...form, amount: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, amount: event.target.value });
+                    clearRecordFieldError('amount');
+                  }}
                   required
+                  data-validation-field="amount"
+                  aria-invalid={recordFieldError?.field === 'amount' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'amount' ? 'record-amount-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'amount' && (
+                  <span className="field-error" id="record-amount-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Asset
                 <select
                   value={form.asset === 'XLM' || form.asset === 'USDC' ? form.asset : 'other'}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setForm({
                       ...form,
                       asset: event.target.value === 'other' ? '' : event.target.value,
                       assetIssuer: event.target.value === 'XLM' ? '' : form.assetIssuer,
-                    })
-                  }
+                    });
+                    clearRecordFieldError('assetCode');
+                    clearRecordFieldError('assetIssuer');
+                  }}
                 >
                   <option value="XLM">XLM</option>
                   <option value="USDC">USDC</option>
@@ -2242,24 +2610,61 @@ export default function App() {
                 <label>
                   Asset code
                   <input
+                    id="record-asset-code"
+                    ref={(element) => {
+                      assetCodeInputRef.current = element;
+                      recordFieldRefs.current.assetCode = element;
+                    }}
                     value={form.asset === 'USDC' ? 'USDC' : form.asset}
-                    onChange={(event) =>
-                      setForm({ ...form, asset: event.target.value.toUpperCase() })
-                    }
+                    onChange={(event) => {
+                      setForm({ ...form, asset: event.target.value.toUpperCase() });
+                      clearRecordFieldError('assetCode');
+                    }}
                     required
                     maxLength={12}
+                    data-validation-field="assetCode"
+                    aria-invalid={recordFieldError?.field === 'assetCode' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'assetCode'
+                        ? 'record-asset-code-error'
+                        : undefined
+                    }
                   />
+                  {recordFieldError?.field === 'assetCode' && (
+                    <span className="field-error" id="record-asset-code-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
                 </label>
               )}
               {form.asset !== 'XLM' && (
                 <label>
                   Asset issuer
                   <input
+                    id="record-asset-issuer"
+                    ref={(element) => {
+                      recordFieldRefs.current.assetIssuer = element;
+                    }}
                     value={form.assetIssuer}
-                    onChange={(event) => setForm({ ...form, assetIssuer: event.target.value })}
+                    onChange={(event) => {
+                      setForm({ ...form, assetIssuer: event.target.value });
+                      clearRecordFieldError('assetIssuer');
+                    }}
                     required
                     placeholder="G…"
+                    data-validation-field="assetIssuer"
+                    aria-invalid={recordFieldError?.field === 'assetIssuer' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'assetIssuer'
+                        ? 'record-asset-issuer-error'
+                        : undefined
+                    }
                   />
+                  {recordFieldError?.field === 'assetIssuer' && (
+                    <span className="field-error" id="record-asset-issuer-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
                 </label>
               )}
               <label>
@@ -2275,20 +2680,53 @@ export default function App() {
               <label>
                 Disbursement date
                 <input
+                  id="record-date"
+                  ref={(element) => {
+                    recordFieldRefs.current.date = element;
+                  }}
                   type="date"
                   value={form.date}
-                  onChange={(event) => setForm({ ...form, date: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, date: event.target.value });
+                    clearRecordFieldError('date');
+                  }}
                   required
+                  data-validation-field="date"
+                  aria-invalid={recordFieldError?.field === 'date' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'date' ? 'record-date-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'date' && (
+                  <span className="field-error" id="record-date-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label>
                 Stellar transaction hash (optional)
                 <input
+                  id="record-tx-hash"
+                  ref={(element) => {
+                    recordFieldRefs.current.txHash = element;
+                  }}
                   value={form.txHash}
-                  onChange={(event) => setForm({ ...form, txHash: event.target.value })}
+                  onChange={(event) => {
+                    setForm({ ...form, txHash: event.target.value });
+                    clearRecordFieldError('txHash');
+                  }}
                   maxLength={64}
                   placeholder="64 hexadecimal characters"
+                  aria-invalid={recordFieldError?.field === 'txHash' || undefined}
+                  aria-describedby={
+                    recordFieldError?.field === 'txHash' ? 'record-tx-hash-error' : undefined
+                  }
                 />
+                {recordFieldError?.field === 'txHash' && (
+                  <span className="field-error" id="record-tx-hash-error">
+                    {recordFieldError.message}
+                  </span>
+                )}
               </label>
               <label className="full">
                 Note
@@ -2499,7 +2937,7 @@ export default function App() {
             </div>
             {session &&
               canManageRecords &&
-              (session.role === 'admin' || selected.organization === session.address) &&
+              (session.role === 'admin' || session.activeOrganization === selected.organization) &&
               !selected.voidedAt && (
                 <form className="inline-edit" onSubmit={editRecord}>
                   <h3>Edit record</h3>
@@ -2563,12 +3001,33 @@ export default function App() {
                 <label>
                   Reason for voiding
                   <textarea
+                    id="void-reason"
+                    ref={voidReasonInputRef}
                     value={voidReason}
-                    onChange={(event) => setVoidReason(event.target.value)}
+                    onChange={(event) => {
+                      setVoidReason(event.target.value);
+                      setVoidReasonError('');
+                    }}
+                    onInvalid={(event) => {
+                      event.preventDefault();
+                      setError('');
+                      setVoidReasonError(
+                        'Provide a reason of at least five characters before voiding this record.',
+                      );
+                      event.currentTarget.focus();
+                    }}
+                    required
                     minLength={5}
                     maxLength={500}
                     rows={2}
+                    aria-invalid={voidReasonError ? true : undefined}
+                    aria-describedby={voidReasonError ? 'void-reason-error' : undefined}
                   />
+                  {voidReasonError && (
+                    <span className="field-error" id="void-reason-error">
+                      {voidReasonError}
+                    </span>
+                  )}
                 </label>
                 <button className="button danger compact" type="submit">
                   Confirm void
