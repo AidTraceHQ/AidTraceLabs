@@ -107,10 +107,12 @@ BEGIN
     FROM organizations o
     WHERE o.wallet_address = NEW.organization_wallet;
 
-    -- Leave NEW.organization_id NULL when no organization matches so PostgreSQL's
-    -- foreign key constraint raises SQLSTATE 23503 instead of a trigger P0001.
+    -- Derive deterministic organization_id when no organization matches so
+    -- PostgreSQL's foreign key constraint raises SQLSTATE 23503 instead of 23502.
     IF resolved_org_id IS NOT NULL THEN
       NEW.organization_id := resolved_org_id;
+    ELSIF NEW.organization_wallet IS NOT NULL THEN
+      NEW.organization_id := 'org_' || encode(sha256(convert_to(NEW.organization_wallet, 'UTF8')), 'hex');
     END IF;
   END IF;
   RETURN NEW;
