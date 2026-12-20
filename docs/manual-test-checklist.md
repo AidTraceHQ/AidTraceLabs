@@ -32,6 +32,7 @@ Run `npm run dev` and check both dialogs: "Add record" (New disbursement, signed
 - [ ] If that button is not on the page (after Confirm void, the ledger reloads at page 1), focus goes to the active section tab.
 - [ ] Record details: typing in the edit fields, Save changes, Verify, and Reload latest keep the dialog open and focus inside it. When Reload latest removes its own button, focus moves to the dialog.
 - [ ] Add record: values typed before closing are still there after reopening. Publish record saves, shows a disabled "Saving…" button while busy, and closes the dialog.
+- [ ] Record submission lock: throttle `/api/records` to a delayed response in DevTools, submit "New disbursement", and verify all form inputs, Cancel, the X close button, backdrop click, and Escape cannot edit or discard the pending submission. Repeat with a failed `/api/records` response (e.g. offline/500) and verify controls re-enable with all entered values preserved for correction.
 - [ ] Focus outlines stay visible on dialog controls.
 - [ ] After closing, `inert` is removed: the header, filters, and table can be clicked and tabbed to again.
 - [ ] Other flows (sign-in, filters, ledger Previous and Next, admin Load more, toasts, and admin tabs) behave as before.
