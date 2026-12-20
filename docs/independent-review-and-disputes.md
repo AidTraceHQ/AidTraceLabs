@@ -4,7 +4,8 @@ This page documents how AidTrace handles independent reviewer assignments, confl
 boundaries, review reports, dispute history, append-only versioned corrections, risk indicators,
 and assigned auditor evidence access. It is grounded in `server/auditor-assignments.ts`,
 `server/auditor-evidence-access.ts`, `server/risk-indicators.ts`,
-`migrations/029_auditor_assignments.sql`, and `migrations/027_disputes.sql`.
+`migrations/026_verification_reports.sql`, `migrations/027_disputes.sql`,
+and `migrations/029_auditor_assignments.sql`.
 
 For payment verification boundaries, see
 [Payment verification and reconciliation](payment-verification-and-reconciliation.md). For public
@@ -127,13 +128,15 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
 
 ## Review reports and versioned corrections
 
-- **Implemented today:** Active reviewers can inspect programme metadata and disbursement batches
-  through `GET /api/programmes/:programmeId/review`, and all assignment state transitions are
-  recorded as append-only versions with audit events.
-- **Planned (`#283` — not yet implemented on `main`):** Structured independent review reports with
-  append-only correction versions are tracked in `#283`. When implemented, corrections will append
-  new numbered report versions rather than overwriting prior versions, and private reports will
-  remain restricted to authorized parties rather than published to public transparency endpoints.
+- **Implemented today:** The `verification_reports` and `verification_report_versions` tables
+  (`migrations/026_verification_reports.sql`) provide append-only, versioned independent review
+  reports with database triggers forbidding `UPDATE`/`DELETE`. Active reviewers can inspect
+  programme metadata and disbursement batches through `GET /api/programmes/:programmeId/review`,
+  and all assignment state transitions are recorded as append-only versions with audit events.
+- **Planned (`#283` — not yet implemented on `main`):** HTTP endpoints for submitting and
+  retrieving structured verification reports. When implemented, corrections will append new
+  numbered report versions rather than overwriting prior versions, and private reports will remain
+  restricted to authorized parties rather than published to public transparency endpoints.
 
 ## Assigned auditor evidence access
 
