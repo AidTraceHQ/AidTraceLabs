@@ -11,6 +11,7 @@ All notable changes to AidTrace are documented here. This changelog follows [Kee
 - Public transparency and beneficiary record views with consent-aware data projection.
 - Automated API, verification, utility, and frontend tests.
 - Repository contribution, security, and community guidance.
+- Append-only budget allocation corrections that keep committed, approved, allocated, and disbursed amounts separate and derive programme totals from active versions.
 
 ### Known limitations
 
