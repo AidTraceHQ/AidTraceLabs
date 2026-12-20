@@ -1077,7 +1077,7 @@ router.get(
       const mayViewPrivateData =
         current &&
         (current.session.role === 'admin' ||
-        current.session.activeOrganization === result.record.organization ||
+          current.session.activeOrganization === result.record.organization ||
           (current.session.role === 'beneficiary' &&
             current.session.address === result.record.recipientAddress));
       response.json({
