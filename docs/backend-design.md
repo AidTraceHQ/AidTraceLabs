@@ -142,6 +142,10 @@ Migration 018 creates organization-owned programmes and batches. A composite for
 
 Batch-record links use composite foreign keys to require both the batch and aid record to match the link's organization and network. An aid record can belong to at most one batch. `disbursement_batch_totals` is a view that calculates record counts and exact stroop totals from linked records, grouped by asset code and issuer; totals are not stored on the batch. The schema only groups and summarizes existing aid records: it does not submit payments or release funds.
 
+### Budget allocation corrections (domain module, not yet persisted)
+
+`server/budget-allocation-history.ts` models a programme budget as allocation lines, each carrying separate committed, approved, allocated, and disbursed amounts (non-negative integers in the minor unit of the programme's single budget currency). The history is append-only: a correction adds a new version recording the actor, time, reason, the amounts before and after, and the stages that changed. Earlier versions remain readable and are frozen. Current programme totals are summed per stage from the active (latest) version of each line, never from superseded versions. The stages are independent facts: no ordering between them is enforced, so disbursement beyond allocation stays visible. Corrections cannot be timestamped before the latest recorded version, and every read replays the history and rejects one whose earlier versions were rewritten or removed. The module has no table, route, or UI yet, and it does not change `aid_records`, which remain the record of payments sent.
+
 ### `verification_results`
 
 | Column                   | Type          | Constraint/default                                                                |
