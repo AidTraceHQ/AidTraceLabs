@@ -12,6 +12,11 @@ import {
   createVerificationReportRouter,
   createVerificationReportService,
 } from './verification-reports.js';
+import {
+  createPostgresDisputeStore,
+  createDisputeRouter,
+  createDisputeService,
+} from './disputes.js';
 
 const app = express();
 
@@ -30,6 +35,14 @@ app.use(
   createVerificationReportRouter({
     service: createVerificationReportService({
       store: createPostgresVerificationReportStore(),
+    }),
+  }),
+);
+
+app.use(
+  createDisputeRouter({
+    service: createDisputeService({
+      store: createPostgresDisputeStore(),
     }),
   }),
 );

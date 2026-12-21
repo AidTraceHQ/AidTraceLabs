@@ -135,8 +135,8 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
   reviewer can. State changes append an audit event with the actor, subject, timestamp, from/to
   states, expected version, and note.
 - API: `POST /api/verification-reports` submits for an `assignmentId`; `POST
-  /api/verification-reports/:reportId/finalize` (or `/accept` or `/reject`) finalizes; `POST
-  /api/verification-reports/:reportId/corrections` (or `/correct`) appends a correction. Reads are
+/api/verification-reports/:reportId/finalize` (or `/accept` or `/reject`) finalizes; `POST
+/api/verification-reports/:reportId/corrections` (or `/correct`) appends a correction. Reads are
   available at `GET /api/verification-reports`, `GET /api/verification-reports/:reportId`,
   `GET /api/verification-reports/:reportId/versions`, and
   `GET /api/programmes/:programmeId/verification-reports`.
@@ -148,8 +148,9 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
 
 ## Dispute history
 
-- **Implemented today (`migrations/027_disputes.sql`, `#284`):** The `disputes` table lets an actor
-  challenge an existing `aid_records` row without modifying or deleting the underlying aid record.
+- **Implemented today (`migrations/027_disputes.sql`, `#284`, `server/disputes.ts`):** The `disputes`
+  table lets an actor challenge an existing `aid_records` row without modifying or deleting the
+  underlying aid record.
   - `claim_type` is one of `payment`, `delivery`, or `evidence`.
   - `state` starts as `open` and may transition to `under-review`, `resolved`, or `dismissed`.
     No state is set automatically.
@@ -158,9 +159,11 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
   - The database trigger `disputes_protect_original` and `aidtrace_runtime` column-level privileges
     forbid deleting disputes or altering `id`, `aid_record_id`, `claim_type`, `opened_by`,
     `reason`, or `created_at`.
-- **Planned (`#285` — not yet implemented on `main`):** HTTP endpoints for opening, listing, and
-  transitioning disputes with full append-only dispute history are tracked in `#285`. On current
-  `main`, no public or authenticated `/api/disputes` HTTP routes are mounted.
+  - HTTP endpoints for opening, listing, and transitioning disputes are mounted at `POST /api/disputes`,
+    `GET /api/disputes`, `GET /api/disputes/:disputeId`, `GET /api/records/:recordId/disputes`,
+    `POST /api/disputes/:disputeId/review`, `POST /api/disputes/:disputeId/resolve`, and
+    `POST /api/disputes/:disputeId/dismiss`. Each state change appends an audit event with the
+    actor and time, and earlier history is retained. The original claim is never erased.
 
 ## Risk indicators
 
