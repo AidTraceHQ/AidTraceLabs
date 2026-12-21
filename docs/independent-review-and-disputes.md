@@ -1,9 +1,10 @@
 # Independent review, conflicts, and disputes
 
 This page documents how AidTrace handles independent reviewer assignments, conflict-of-interest
-boundaries, review reports, dispute history, append-only versioned corrections, and risk
+boundaries, private review reports, dispute history, append-only versioned corrections, and risk
 indicators. It is grounded in `server/auditor-assignments.ts`, `server/risk-indicators.ts`,
-`migrations/029_auditor_assignments.sql`, and `migrations/027_disputes.sql`.
+`migrations/027_disputes.sql`, `migrations/029_auditor_assignments.sql`, and
+`migrations/031_review_reports.sql`.
 
 For payment verification boundaries, see
 [Payment verification and reconciliation](payment-verification-and-reconciliation.md). For public
@@ -17,17 +18,17 @@ response redaction and privacy boundaries, see [Public API](public-api.md) and
   first. They never declare wrongdoing, never apply sanctions, and never use machine learning. A
   rule can fire for ordinary operational reasons, and an empty result is not proof that a record is
   correct.
-- **Corrections append versions; history is never rewritten.** Assignment state transitions append
+- **Corrections append versions; history is never rewritten.** Assignment transitions append
   numbered rows in `auditor_assignment_versions` and matching `audit_events` entries in the same
-  transaction. Original dispute metadata is immutable and disputes cannot be deleted.
-- **No public release of private reports.** Independent review artifacts and assignment records are
-  scoped to authorized actors (the assigned reviewer, the organization owner, or an admin) and are
-  not exposed through public transparency endpoints.
+  transaction. Review report corrections append numbered report versions and audit entries.
+  Original dispute metadata is immutable and disputes cannot be deleted.
+- **No public release of private reports.** Report bodies are stored separately and are not exposed
+  through public transparency endpoints. No actor-scoped report read route exists yet.
 - **Implemented vs. planned roadmap scope.** Programme-scoped auditor assignments (`#278`),
-  rule-based risk indicators, and the `disputes` table (`#284`) are implemented on `main`.
-  Standalone conflict-of-interest declarations (`#279`, `#280`), versioned review reports (`#283`),
-  and the dispute workflow/history API (`#285`) are tracked separately and are not yet implemented
-  on `main`. Each section below marks what is live today versus planned.
+  private versioned review report storage (`#288`), rule-based risk indicators, and the `disputes`
+  table (`#284`) are implemented on `main`. Standalone conflict-of-interest declarations
+  (`#279`, `#280`) and the dispute workflow/history API (`#285`) are tracked separately. Report
+  storage has no HTTP routes and is not exposed through public endpoints.
 
 All examples on this page use synthetic data.
 
@@ -124,15 +125,17 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
   declaration checks) are tracked in `#279` and `#280`. Do not assume standalone conflict
   declaration endpoints exist on current `main`.
 
-## Review reports and versioned corrections
+## Private review reports and versioned corrections
 
-- **Implemented today:** Active reviewers can inspect programme metadata and disbursement batches
-  through `GET /api/programmes/:programmeId/review`, and all assignment state transitions are
-  recorded as append-only versions with audit events.
-- **Planned (`#283` — not yet implemented on `main`):** Structured independent review reports with
-  append-only correction versions are tracked in `#283`. When implemented, corrections will append
-  new numbered report versions rather than overwriting prior versions, and private reports will
-  remain restricted to authorized parties rather than published to public transparency endpoints.
+- **Implemented today (`migrations/031_review_reports.sql`, `#288`):** A report is tied to an
+  auditor assignment and can be created only while that assignment is active. Its author must be
+  the assigned reviewer. The initial submission and every correction are immutable numbered
+  versions; corrections require a reason and each version insert creates an `audit_events` entry.
+  `aidtrace_runtime` has `SELECT` and `INSERT` only on report tables. There are no report HTTP
+  routes yet, and report bodies are never included in public transparency responses.
+- **Not implemented:** Report API routes and report access for organization owners or administrators
+  are not provided by the schema migration. Do not treat database permissions as an application
+  authorization interface.
 
 ## Dispute history
 
@@ -142,7 +145,9 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
   - `state` starts as `open` and may transition to `under-review`, `resolved`, or `dismissed`.
     No state is set automatically.
   - Transitioning out of `open` requires `state_changed_by` and `state_changed_at` (with an
-    optional `state_note` of 1–2000 characters).
+    optional `state_note` of 1–2000 characters). The isolated integration suite verifies recording
+    a resolution and its actor; the schema does not itself provide HTTP authorization or audit
+    events for dispute state changes.
   - The database trigger `disputes_protect_original` and `aidtrace_runtime` column-level privileges
     forbid deleting disputes or altering `id`, `aid_record_id`, `claim_type`, `opened_by`,
     `reason`, or `created_at`.
