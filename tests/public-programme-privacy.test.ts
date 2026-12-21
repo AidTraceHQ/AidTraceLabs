@@ -93,7 +93,12 @@ function recordRow(consent: boolean) {
 }
 
 function mockTransparencyQueries(consent: boolean, published = true) {
-  return vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
+  return vi.spyOn(pool, 'query').mockImplementation((async (sql: string, params?: unknown[]) => {
+    // The test fixture includes only the owning organization as a member.
+    if (sql.includes('SELECT EXISTS')) {
+      const member = params?.[0] === organizationWallet && params?.[1] === organizationWallet;
+      return { rows: [{ exists: member }], rowCount: 1 };
+    }
     if (!published && sql.includes('programme_publication_events')) {
       return { rows: [], rowCount: 0 };
     }

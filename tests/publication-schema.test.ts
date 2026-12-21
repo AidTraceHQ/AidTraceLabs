@@ -61,7 +61,7 @@ integration('programme publication schema', () => {
   it('records the migration and keeps programmes private until an explicit publish event', async () => {
     const programmeId = await createProgramme();
     const migration = await owner.query(
-      "SELECT 1 FROM schema_migrations WHERE version = '030_programme_publications'",
+      "SELECT 1 FROM schema_migrations WHERE version = '031_programme_publications'",
     );
     const events = await runtime.query(
       `SELECT version, state, selected_version, changed_by, changed_at

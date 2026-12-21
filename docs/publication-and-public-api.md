@@ -2,7 +2,7 @@
 
 This page documents how AidTrace handles public API privacy, whitelisted public fields, beneficiary
 redaction, and programme publication history. It is grounded in `server/records.ts`, the
-`migrations/030_programme_publications.sql` schema, and response tests including
+`migrations/031_programme_publications.sql` schema, and response tests including
 `tests/public-programme-privacy.test.ts`.
 
 For the full query-parameter reference and pagination headers, see [Public API](public-api.md). For
@@ -28,7 +28,7 @@ All examples on this page use synthetic data.
 
 ## Publication approval workflow
 
-### Stored publication history (`migrations/030_programme_publications.sql`, `#289`)
+### Stored publication history (`migrations/031_programme_publications.sql`, `#289`)
 
 The schema stores explicit publication decisions separately from programme content:
 
