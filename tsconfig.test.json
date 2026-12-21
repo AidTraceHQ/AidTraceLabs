@@ -2,12 +2,15 @@
   "extends": "./tsconfig.server.json",
   "compilerOptions": {
     "noEmit": true,
-    "rootDir": "."
+    "rootDir": ".",
+    "jsx": "react-jsx"
   },
   "include": [
     "server/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
+    "tests/**/*.tsx",
+    "src/public/programme-status.ts",
     "src/vite-env.d.ts",
     "vitest.config.ts"
   ]
