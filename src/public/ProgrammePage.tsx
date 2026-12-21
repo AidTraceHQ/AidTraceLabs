@@ -1,17 +1,40 @@
 /**
- * ProgrammePage — public section header for the transparency ledger.
+ * ProgrammePage — public programme report components.
  *
- * Renders the section description and four plain-language caveats that every
- * public report must display, as specified in docs/public-report-language.md.
+ * This module exports two components:
  *
- * Rules enforced here:
- *   1. Verified payment is not delivery proof.
- *   2. A transaction hash proves integrity, not truth.
- *   3. Delivery and independent verification are separate from on-chain verification.
- *   4. Money sent and aid delivered are separate measures.
+ * 1. `ProgrammePage` — the section header for the transparency ledger panel in
+ *    the dashboard app. It renders the section description and the four
+ *    plain-language caveats that every public report must display, as specified
+ *    in docs/public-report-language.md.
+ *
+ *    Rules enforced there:
+ *      1. Verified payment is not delivery proof.
+ *      2. A transaction hash proves integrity, not truth.
+ *      3. Delivery and independent verification are separate from on-chain verification.
+ *      4. Money sent and aid delivered are separate measures.
+ *
+ * 2. `ProgrammeReportPage` — the keyboard-accessible standalone public programme
+ *    report page.
+ *
+ *    Accessibility guarantees:
+ *    - Landmarks: <main> wraps the page; <nav> wraps pagination.
+ *    - Heading hierarchy: h1 → section h2 → summary h2 (via aria-labelledby on sections).
+ *    - Table has a <caption> that identifies its purpose.
+ *    - Status badges carry a visible text label; colour is never the sole indicator.
+ *    - Focus order is DOM order (no positive tabIndex values).
+ *    - Focus ring is visible (enforced by programme-page.css via :focus-visible).
+ *    - Public fields come through the API's existing privacy projection; no field allowlist
+ *      is added here — that is enforced server-side by /api/transparency.
+ *    - Money sent (amount) and aid delivered (purpose) are shown in separate columns.
  */
 
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { api, resetCursorStack, type PageEnvelope } from '../api.js';
+import { formatAmount } from '../amount.js';
+import { statusLabel, statusSymbol, type RecordStatus } from './programme-status.js';
+import './programme-page.css';
 
 export type ProgrammePageProps = {
   /** Total number of records visible under the current filters. */
@@ -69,25 +92,12 @@ export function ProgrammePage({ recordCount: _recordCount }: ProgrammePageProps)
       </p>
       <ReportCaveats />
     </div>
- * ProgrammePage — keyboard-accessible public programme report.
- *
- * Accessibility guarantees:
- * - Landmarks: <main> wraps the page; <nav> wraps pagination.
- * - Heading hierarchy: h1 → section h2 → summary h2 (via aria-labelledby on sections).
- * - Table has a <caption> that identifies its purpose.
- * - Status badges carry a visible text label; colour is never the sole indicator.
- * - Focus order is DOM order (no positive tabIndex values).
- * - Focus ring is visible (enforced by programme-page.css via :focus-visible).
- * - Public fields come through the API's existing privacy projection; no field allowlist
- *   is added here — that is enforced server-side by /api/transparency.
- * - Money sent (amount) and aid delivered (purpose) are shown in separate columns.
- */
+  );
+}
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, resetCursorStack, type PageEnvelope } from '../api.js';
-import { formatAmount } from '../amount.js';
-import { statusLabel, statusSymbol, type RecordStatus } from './programme-status.js';
-import './programme-page.css';
+// ---------------------------------------------------------------------------
+// Standalone accessible programme report page
+// ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
 // Types (subset of AidRecord visible through the public projection)
@@ -175,12 +185,18 @@ function SummaryMeasures({ totals }: { totals: SummaryEntry[] }) {
 }
 
 // ---------------------------------------------------------------------------
-// Main component
+// Main report page component
 // ---------------------------------------------------------------------------
 
 const PAGE_SIZE = 10;
 
-export function ProgrammePage() {
+/**
+ * ProgrammeReportPage is the standalone keyboard-accessible public programme
+ * report. It renders the ReportCaveats block before the records table so the
+ * caveats from docs/public-report-language.md are always visible to readers of
+ * the report.
+ */
+export function ProgrammeReportPage() {
   const [records, setRecords] = useState<PublicRecord[]>([]);
   const [totals, setTotals] = useState<SummaryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,6 +279,8 @@ export function ProgrammePage() {
           <strong>Error:</strong> {error}
         </div>
       )}
+
+      <ReportCaveats />
 
       <SummaryMeasures totals={totals} />
 

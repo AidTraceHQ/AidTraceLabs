@@ -319,6 +319,7 @@ describe('public report language — evidence and verification limits', () => {
           address: orgWallet,
           network: 'testnet',
           role: 'organization',
+          activeOrganization: orgWallet,
           csrfTokenHash: 'csrf',
           expiresAt: new Date(Date.now() + 60_000),
         },
