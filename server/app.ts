@@ -4,6 +4,7 @@ import { auditorAssignmentRouter } from './auditor-assignments.js';
 import { authRouter } from './auth.js';
 import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
+import { organizationMembersRouter } from './organization-members.js';
 import { recordsRouter } from './records.js';
 import { paymentImportRouter } from './payment-import.js';
 import { databaseUnavailableResponse } from './database-errors.js';
