@@ -41,7 +41,7 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `POST /api/auditor-assignments/:assignmentId/decline`              | Assigned reviewer, CSRF                       | Decline a requested assignment.                                                                      |
 | `POST /api/auditor-assignments/:assignmentId/revoke`               | Assigned reviewer, owner or admin, CSRF       | End a requested or active assignment; a reason is required.                                          |
 
-Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
+Organization membership, role scopes, selection, and tenant isolation are documented in [Organizations and access](organizations-and-access.md). Membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
 
 Funding commitments are a separate lifecycle from aid records: creating a commitment never writes an
 aid record or disbursement batch. Amounts are held in four independently revised fields —
