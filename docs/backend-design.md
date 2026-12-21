@@ -19,7 +19,7 @@ The Vite development server listens on port 5173 and proxies `/api` to port 3001
 
 ## Data Model
 
-All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `008_organization_memberships.sql` adds wallet-to-organization membership and a session's active organization. Migration `011_organization_memberships.sql` adds a constrained role to each membership, defaulting existing memberships to `manager`. Membership rows cascade when their organization or member wallet is deleted; the active organization is cleared when that organization is deleted. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
+All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `008_organization_memberships.sql` adds wallet-to-organization membership and a session's active organization. Migration `011_organization_memberships.sql` adds a constrained role to each membership, defaulting existing memberships to `manager`. Membership rows cascade when their organization or member wallet is deleted; the active organization is cleared when that organization is deleted. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Migration `031_verification_outcomes.sql` adds explicit verification states while retaining legacy status values without rewriting existing records. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
 
 ### `schema_migrations`
 
@@ -125,7 +125,7 @@ Indexes: `challenges_wallet_expiry_idx(wallet_address, expires_at, used_at)`, th
 | `disbursement_date`   | `DATE`        | `NOT NULL`                                                                                  |
 | `note`                | `TEXT`        | `NOT NULL DEFAULT ''`                                                                       |
 | `recipient_consent`   | `BOOLEAN`     | `NOT NULL DEFAULT FALSE`                                                                    |
-| `status`              | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending`, `voided` |
+| `status`              | `TEXT`        | `NOT NULL`; check in the verification outcomes, legacy `unverified`, or `voided`            |
 | `created_by`          | `TEXT`        | `NOT NULL`; foreign key to `users.wallet_address`                                           |
 | `created_at`          | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                                    |
 | `updated_at`          | `TIMESTAMPTZ` | Nullable                                                                                    |
@@ -153,7 +153,7 @@ Batch-record links use composite foreign keys to require both the batch and aid 
 | ------------------------ | ------------- | --------------------------------------------------------------------------------- |
 | `id`                     | `TEXT`        | Primary key                                                                       |
 | `aid_record_id`          | `TEXT`        | `NOT NULL`; foreign key to `aid_records.id`                                       |
-| `status`                 | `TEXT`        | `NOT NULL`; check in `verified`, `mismatch`, `not-found`, `unverified`, `pending` |
+| `status`                 | `TEXT`        | `NOT NULL`; check in the verification outcomes or legacy `unverified`              |
 | `differences_json`       | `JSONB`       | `NOT NULL DEFAULT '[]'::jsonb`                                                    |
 | `reason`                 | `TEXT`        | Nullable                                                                          |
 | `ledger`                 | `BIGINT`      | Nullable                                                                          |
@@ -302,18 +302,22 @@ List limit defaults to 20 and must be an integer from 1 to 100. Cursors are sign
 
 Eligible operation types are `payment`, `create_account`, `path_payment_strict_receive`, and `path_payment_strict_send`. One operation must match all of: source organization wallet, recipient wallet, exact amount in stroops, asset code, and issuer. Path strict-send uses destination amount/asset fields. Create-account uses account, starting balance, native XLM, and funder/source. Fields from separate operations are never combined. Reaching the operation page bound without a complete read yields `pending`.
 
-| Status       | Implemented meaning                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `verified`   | Successful transaction has one operation matching all checked record fields.                                                                |
-| `mismatch`   | Transaction is unsuccessful or no eligible operation fully matches; differences are recorded.                                               |
-| `not-found`  | Horizon returns 404 for the hash on the selected network.                                                                                   |
-| `unverified` | No transaction hash was supplied.                                                                                                           |
-| `pending`    | Horizon is unavailable/unreadable, success is not confirmed, operation pagination is incomplete/over budget, or the Horizon URL is invalid. |
-| `voided`     | Aid-record status set by a void operation; it is not a verification-result status. Void preserves the record and history.                   |
+| Status          | Implemented meaning                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verified`      | Successful transaction has one operation matching all checked record fields.                                                                |
+| `mismatch`      | Successful transaction has no eligible operation that fully matches; differences are recorded.                                              |
+| `not-found`     | Horizon returns 404 for the hash on the selected network.                                                                                   |
+| `failed`        | Horizon found the transaction and reported `successful: false`.                                                                             |
+| `reversed`      | Explicit reversal classification; a hash lookup alone cannot infer a later reversal.                                                        |
+| `duplicate`     | Explicit duplicate classification; the network/hash uniqueness constraint remains in force.                                                 |
+| `manual-review` | Payment details are incomplete, so no automatic check is run.                                                                              |
+| `pending`       | Horizon is unavailable/unreadable, success is not confirmed, operation pagination is incomplete/over budget, or the Horizon URL is invalid. |
+| `unverified`    | Legacy stored outcome retained for compatibility.                                                                                           |
+| `voided`        | Aid-record status set by a void operation; it is not a verification-result status. Void preserves the record and history.                   |
 
-The transaction memo is captured as reconciliation evidence only; it is never compared with the record and never changes the result status. When Horizon reports `memo_type` `text`, `id`, `hash`, or `return` with a string memo, `verified` and `mismatch` results that reached the transaction carry `memo` and `memoType`; `none`, unknown types, and missing or non-string values yield no memo. Text memos are stored as given except that NUL characters, which PostgreSQL `TEXT` cannot hold, are removed; `id` memos stay decimal strings because they are uint64 values, and `hash`/`return` memos keep Horizon's base64 encoding. Stored values are bounded to 128 characters. `not-found`, `pending`, and `unverified` results have no memo.
+The transaction memo is captured as reconciliation evidence only; it is never compared with the record and never changes the result status. When Horizon reports `memo_type` `text`, `id`, `hash`, or `return` with a string memo, transaction results that reach the transaction carry `memo` and `memoType`; `none`, unknown types, and missing or non-string values yield no memo. Text memos are stored as given except that NUL characters, which PostgreSQL `TEXT` cannot hold, are removed; `id` memos stay decimal strings because they are uint64 values, and `hash`/`return` memos keep Horizon's base64 encoding. Stored values are bounded to 128 characters. `not-found`, `pending`, and `manual-review` results have no memo.
 
-Verified and mismatch results may be cached for one hour. Pending and other statuses do not receive a cache expiry. Verification history is stored in `verification_results`; a later verification updates the record's status unless the record is already voided. `verified` proves only the checked public payment fields, not identity, consent, intended use, or real-world impact.
+Verified and mismatch results may be cached for one hour. Pending and other statuses do not receive a cache expiry. Verification history is stored in `verification_results`; a later verification updates the record's status unless the record is already voided. Migration 031 adds the explicit outcomes while retaining legacy status values without rewriting existing records. `verified` proves only the checked public payment fields, not identity, consent, intended use, or real-world impact.
 
 ## Security and Current Gaps
 
@@ -332,7 +336,7 @@ Verified and mismatch results may be cached for one hour. Pending and other stat
 - Set `DATABASE_URL` for the `aidtrace_runtime` pool and `DATABASE_URL_UNPOOLED` for the `aidtrace_migration` identity. The runtime role must not own or inherit write access to `audit_events`. Use a direct (non-pooled) endpoint for migration where available. Remote connection examples should use `sslmode=verify-full`.
 - Configure distinct 32-byte-minimum `SESSION_SECRET` and `PSEUDONYM_SECRET`; exact `PUBLIC_APP_ORIGIN` and `CORS_ALLOWED_ORIGINS`; `PORT`; network-specific Horizon URLs; and optionally `DEFAULT_STELLAR_NETWORK`. Bootstrap the first admin by setting a public Stellar `ADMIN_WALLET` and running `npm run db:seed-admin`; there is no public bootstrap route.
 - Integration tests use `TEST_DATABASE_URL` and require `TEST_DATABASE_BRANCH=test`, `TEST_DATABASE_URL_UNPOOLED`, and `PRODUCTION_DATABASE_HOST`. The test setup rejects a test endpoint that matches the production hostname or runtime endpoint. Use Neon dev for local runtime and a separate Neon test branch for integration tests; never target production.
-- `npm run db:migrate` applies ordered `NNN_name.sql` migrations and records versions in `schema_migrations`. Migration 002 checks for case-insensitive duplicate hashes before creating the unique index and aborts without applying that migration if duplicates exist. Migration 003 adds the `wallet_roles` ordering index used by admin role listings. Migration 005 adds the ordering index used by filtered record pages.
+- `npm run db:migrate` applies ordered `NNN_name.sql` migrations and records versions in `schema_migrations`. Migration 002 checks for case-insensitive duplicate hashes before creating the unique index and aborts without applying that migration if duplicates exist. Migration 003 adds the `wallet_roles` ordering index used by admin role listings. Migration 005 adds the ordering index used by filtered record pages. Migration 031 adds verification outcomes without rewriting legacy status rows.
 - For production, serve the built Vite assets behind HTTPS with Express behind the same-origin `/api` proxy where possible. The cookie is Secure and SameSite=Lax. A cross-site deployment requires a separate cookie/CORS review.
 - Configure PostgreSQL access restrictions, least-privilege app/migration identities, backup retention, and tested restore procedures before production operation. No production deployment, backup/restore exercise, or browser-level Freighter cookie verification is claimed by this design.
 

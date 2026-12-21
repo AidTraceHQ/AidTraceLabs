@@ -78,14 +78,24 @@ describe('payment verification and reconciliation documentation', () => {
     }
   });
 
-  it('documents all implemented statuses and separates planned roadmap issues from live main', () => {
-    for (const status of ['verified', 'mismatch', 'not-found', 'unverified', 'pending', 'voided']) {
+  it('documents the explicit outcomes and their verification boundaries', () => {
+    for (const status of [
+      'verified',
+      'mismatch',
+      'not-found',
+      'failed',
+      'reversed',
+      'duplicate',
+      'manual-review',
+      'unverified',
+      'pending',
+      'voided',
+    ]) {
       expect(doc).toContain('| `' + status + '`');
     }
     expect(doc).toMatch(/transaction hash alone never produces `verified`/i);
     expect(doc).toMatch(/Payment verification is not delivery/i);
-    expect(doc).toMatch(/#257.*#258.*#259/);
-    expect(doc).toMatch(/not yet implemented on `main`/i);
+    expect(doc).toMatch(/duplicate.*uniqueness constraint/i);
   });
 
   it('matches checkTransaction acceptance and denied/boundary cases', async () => {
@@ -107,10 +117,10 @@ describe('payment verification and reconciliation documentation', () => {
     expect(verified.network).toBe('testnet');
     expect(verified.reference).toBe(txHash);
 
-    // Denied/boundary case 1: hash alone with missing target fields stays unverified, never verified.
+    // Denied/boundary case 1: hash alone with missing target fields stays in manual review.
     const missingRecipient = await checkTransaction(samplePayment({ recipientWallet: '' }));
-    expect(missingRecipient.status).toBe('unverified');
-    expect(missingRecipient.reason).toBe('The recipient wallet is missing.');
+    expect(missingRecipient.status).toBe('manual-review');
+    expect(missingRecipient.reason).toContain('The recipient wallet is missing.');
 
     // Denied/boundary case 2: transaction with no payment operation is mismatch, never verified.
     stubHorizon([{ type: 'manage_data', source_account: organization, name: 'k', value: 'v' }]);
@@ -148,7 +158,7 @@ describe('payment verification and reconciliation documentation', () => {
     );
   });
 
-  it('matches GET /api/transparency reconciliation summary grouping and rejects unimplemented status filters', async () => {
+  it('matches GET /api/transparency summary grouping and accepts the duplicate status filter', async () => {
     vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
       if (sql.includes('GROUP BY r.status')) {
         return {
@@ -173,9 +183,7 @@ describe('payment verification and reconciliation documentation', () => {
     expect(response.status).toBe(200);
     expect((response.body as { summary: typeof summaryExample }).summary).toEqual(summaryExample);
 
-    // Boundary/denied case: planned `duplicate` status (#258) is not yet an accepted filter on main.
-    const invalidStatus = await request(app).get('/api/transparency?status=duplicate');
-    expect(invalidStatus.status).toBe(400);
-    expect(invalidStatus.body).toEqual({ error: 'Invalid status filter.' });
+    const duplicateStatus = await request(app).get('/api/transparency?status=duplicate');
+    expect(duplicateStatus.status).toBe(200);
   });
 });

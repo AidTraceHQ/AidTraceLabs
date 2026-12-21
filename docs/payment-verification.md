@@ -27,7 +27,7 @@ Matching is all-or-nothing on one operation. Fields matching across different op
 
 ## Outcomes
 
-A record's status is the status of its latest check, except that a voided record always shows `voided`. The check statuses are `verified`, `mismatch`, `not-found`, `unverified`, and `pending`.
+A record's status is the status of its latest check, except that a voided record always shows `voided`. Current check outcomes are `pending`, `verified`, `mismatch`, `not-found`, `failed`, `reversed`, `duplicate`, and `manual-review`. The legacy `unverified` value remains readable for checks and records written before this change.
 
 ### `verified`
 
@@ -37,9 +37,8 @@ A record's status is the status of its latest check, except that a voided record
 
 ### `mismatch`
 
-**Meaning:** The transaction exists but does not match the record. The result lists differences, which can include:
+**Meaning:** The transaction exists and succeeded, but does not match the record. The result lists differences, which can include:
 
-- `Transaction is marked unsuccessful on Stellar.`
 - `No payment operation was found in this transaction.`
 - `Destination differs from the recorded beneficiary.`
 - `Amount differs from the recorded amount.`
@@ -52,17 +51,41 @@ The result also shows the closest operation (highest number of matching fields) 
 
 **What to do:** Compare the differences with the transaction in the linked Stellar explorer. If the record is wrong, edit it (corrected details trigger a new check). If the wrong hash was entered, edit the record with the right hash. If the payment itself was made incorrectly, retrying will not change the result; void the record with a reason and create a new one for the correct payment. Mismatches are cached for one hour, so a manual re-check inside that window returns the stored result.
 
+### `failed`
+
+**Meaning:** Horizon found the transaction and explicitly reported `successful: false`. This is distinct from a successful transaction whose payment details mismatch.
+
+**What to do:** Confirm the transaction outcome in the Stellar explorer and record any replacement payment separately. AidTrace does not retry, execute, or release payments.
+
+### `reversed`
+
+**Meaning:** A payment was explicitly classified as reversed. Horizon lookup of a transaction hash alone cannot establish that a later transaction reversed an earlier payment.
+
+**What to do:** Confirm the reversal using the relevant payment evidence and review it manually.
+
+### `duplicate`
+
+**Meaning:** A payment reference was explicitly classified as a duplicate. The existing network/hash uniqueness rule still rejects duplicate record references; this status does not authorize or create a second record.
+
+**What to do:** Review the existing record and verify whether the reference was reused in error.
+
+### `manual-review`
+
+**Meaning:** The payment cannot be checked automatically because required details (including a transaction hash) are missing or invalid. No Horizon lookup is made for an incomplete payment.
+
+**What to do:** Complete and validate the payment details, then request verification. A hash alone never produces `verified`.
+
 ### `not-found`
 
 **Meaning:** Horizon returned 404 for the hash on the selected network.
 
 **What to do:** Check that the hash is correct and that the record's network (testnet or mainnet) is the one the payment was made on. If the transaction was only just submitted, wait for it to be confirmed and request verification again. `not-found` is not cached, so a re-check runs immediately.
 
-### `unverified`
+### Legacy `unverified`
 
-**Meaning:** The record has no transaction hash, so there is nothing to check. Hashes are optional when a record is created.
+**Meaning:** A historical record or non-Stellar reference has not been verified. New incomplete Stellar payments use `manual-review`.
 
-**What to do:** Edit the record and add the 64-character hexadecimal transaction hash once the payment exists. Saving the edit starts a new check.
+**What to do:** For a Stellar payment, add the complete details and 64-character hexadecimal transaction hash before requesting verification.
 
 ### `pending`
 
@@ -85,7 +108,7 @@ The result also shows the closest operation (highest number of matching fields) 
 
 - **Manual:** `POST /api/records/:id/verify` (any signed-in user, with CSRF). It is limited to 30 requests per minute per wallet and returns the stored record if a `verified` or `mismatch` result is less than one hour old.
 - **Scheduled:** `npm run records:reverify` re-checks non-voided records with a hash whose latest check is more than 24 hours old, up to 50 records and two minutes per run. `pending` and `not-found` results are therefore retried on that schedule even if nobody clicks anything.
-- **After edits:** Editing a record records a new `pending`/`unverified` entry and re-runs the check immediately.
+- **After edits:** Editing a record records a new `pending`/`manual-review` entry and re-runs the check immediately.
 
 ## Re-checks and history
 
