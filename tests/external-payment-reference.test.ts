@@ -306,7 +306,7 @@ describe('status mapping', () => {
     const reference = valid({ type: 'stellar-transaction', value: txHash, network: 'testnet' });
 
     const check = await checkPaymentReference(reference, { ...details, ...override });
-    expect(check.status).toBe('unverified');
+    expect(check.status).toBe('manual-review');
     expect(check.verification.reason).toBeTruthy();
     expect(horizon.fetchMock).not.toHaveBeenCalled();
   });

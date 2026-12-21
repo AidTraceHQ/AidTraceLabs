@@ -81,7 +81,7 @@ describe('verification results carry the network and transaction reference', () 
   it('does not call Horizon for an unsupported network', async () => {
     const fetchMock = stubHorizon(200, matching);
     const result = await checkTransaction(payment({ network: 'futurenet' as 'testnet' }));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(result.reason).toContain('network');
     expect(result).not.toHaveProperty('network');
     expect(fetchMock).not.toHaveBeenCalled();
@@ -91,7 +91,7 @@ describe('verification results carry the network and transaction reference', () 
     const fetchMock = stubHorizon(200, matching);
     for (const bad of ['not-a-hash', 'ab'.repeat(31), '../' + 'a'.repeat(61), 'g'.repeat(64)]) {
       const result = await checkTransaction(payment({ txHash: bad }));
-      expect(result.status).toBe('unverified');
+      expect(result.status).toBe('manual-review');
       expect(result.reason).toContain('64-character');
       expect(result.network).toBe('testnet');
     }
@@ -104,17 +104,17 @@ describe('verification results carry the network and transaction reference', () 
     ['amountStroops', { amountStroops: '' }],
     ['amountStroops', { amountStroops: '0' }],
     ['assetCode', { assetCode: '' }],
-  ])('treats a missing %s as unverified instead of a mismatch', async (_field, overrides) => {
+  ])('treats a missing %s as manual review instead of a mismatch', async (_field, overrides) => {
     const fetchMock = stubHorizon(200, matching);
     const result = await checkTransaction(payment(overrides));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(result.reference).toBe(txHash);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('keeps the no-hash result unverified and without a reference', async () => {
+  it('keeps the no-hash result in manual review and without a reference', async () => {
     const result = await checkTransaction(payment({ txHash: '' }));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(result).not.toHaveProperty('reference');
     expect(result.network).toBe('testnet');
   });

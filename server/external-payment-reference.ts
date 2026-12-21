@@ -321,9 +321,9 @@ export async function checkPaymentReference(
     // A hash without complete details is never looked up, so it can never become verified.
     return Object.freeze<PaymentReferenceCheck>({
       basis: 'stellar-lookup',
-      status: 'unverified',
+      status: 'manual-review',
       verification: {
-        status: 'unverified',
+        status: 'manual-review',
         checkedAt,
         network: reference.network,
         reference: reference.value,

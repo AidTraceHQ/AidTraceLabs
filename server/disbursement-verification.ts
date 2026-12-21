@@ -132,7 +132,7 @@ export function missingTargetFields(target: VerificationTarget): VerificationTar
 
 /**
  * Checks a target with the existing Horizon verifier. An incomplete target is never sent to
- * Horizon and is stored as `unverified`, so missing fields, or a hash on its own, can never
+ * Horizon and is stored as `manual-review`, so missing fields, or a hash on its own, can never
  * produce `verified`. Every result carries the network and reference it was checked against
  * whenever those are valid.
  */
@@ -143,10 +143,13 @@ export async function verifyDisbursementTarget(
   const missing = missingTargetFields(target);
   if (missing.length) {
     const result: Verification = {
-      status: 'unverified',
+      status: 'manual-review',
       checkedAt: new Date().toISOString(),
       differences: [],
-      reason: 'Verification target is incomplete: missing or invalid ' + missing.join(', ') + '.',
+      reason:
+        'Verification target is incomplete: missing or invalid ' +
+        missing.join(', ') +
+        '. The payment requires manual review.',
     };
     if (isNetwork(target.network)) result.network = target.network;
     if (!missing.includes('reference')) result.reference = target.reference!.toLowerCase();

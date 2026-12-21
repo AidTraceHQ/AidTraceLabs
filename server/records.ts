@@ -12,7 +12,9 @@ import { publicReadIpRateLimit } from './rate-limits.js';
 
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
 type Network = 'testnet' | 'mainnet';
-type RecordStatus = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
+type RecordStatus =
+  | Verification['status']
+  | 'voided';
 type Cursor = { createdAt: string; id: string };
 type AidRecord = {
   id: string;
@@ -83,6 +85,10 @@ const recordStatuses = new Set<RecordStatus>([
   'verified',
   'mismatch',
   'not-found',
+  'failed',
+  'reversed',
+  'duplicate',
+  'manual-review',
   'unverified',
   'pending',
   'voided',
@@ -893,11 +899,11 @@ async function recordVerification(
 ): Promise<Verification> {
   if (!record.txHash) {
     return {
-      status: 'unverified',
+      status: 'manual-review',
       checkedAt: new Date().toISOString(),
       network: record.network,
       differences: [],
-      reason: 'No transaction hash was supplied.',
+      reason: 'No transaction hash was supplied; the payment requires manual review.',
     };
   }
   return checkTransaction({
@@ -1114,7 +1120,7 @@ router.post('/api/records', noStore, async (request, response) => {
     return;
   }
   const id = randomBytes(16).toString('hex');
-  const initialStatus: RecordStatus = recordInput.txHash ? 'pending' : 'unverified';
+  const initialStatus: RecordStatus = recordInput.txHash ? 'pending' : 'manual-review';
   try {
     await withTransaction(async (client) => {
       if (organizationWallet === current.session.address) {
@@ -1266,7 +1272,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
   }
   // Without a client-supplied version, guard against changes between this read and the write.
   const expectedVersion = expectedVersionInput ?? existing.record.version;
-  const initialStatus: RecordStatus = recordInput.txHash ? 'pending' : 'unverified';
+  const initialStatus: RecordStatus = recordInput.txHash ? 'pending' : 'manual-review';
   try {
     const result = await withTransaction(async (client) => {
       const update = await client.query(
@@ -1303,10 +1309,10 @@ router.put('/api/records/:id', noStore, async (request, response) => {
           [
             randomBytes(16).toString('hex'),
             existing.record.id,
-            recordInput.txHash ? 'pending' : 'unverified',
+            initialStatus,
             recordInput.txHash
               ? 'Record changed; verification is pending.'
-              : 'No transaction hash was supplied.',
+              : 'No transaction hash was supplied; the payment requires manual review.',
             recordInput.network,
             recordInput.txHash || null,
           ],

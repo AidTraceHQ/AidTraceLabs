@@ -273,7 +273,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
       }),
     );
     expect((await checkTransaction(record)).status).toBe('verified');
-    expect((await checkTransaction({ ...record, txHash: '' })).status).toBe('unverified');
+    expect((await checkTransaction({ ...record, txHash: '' })).status).toBe('manual-review');
 
     vi.stubGlobal(
       'fetch',
@@ -429,7 +429,7 @@ describe('On-chain verification distinguishes matching and mismatching payments'
 
     transaction = { ...base, successful: false, memo_type: 'text', memo: 'AID-2026-0042' };
     expect(await checkTransaction(record)).toMatchObject({
-      status: 'mismatch',
+      status: 'failed',
       memo: 'AID-2026-0042',
       memoType: 'text',
     });
