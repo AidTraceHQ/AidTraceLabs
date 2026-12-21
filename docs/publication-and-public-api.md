@@ -1,8 +1,9 @@
 # Publication and public API privacy
 
 This page documents how AidTrace handles public API privacy, whitelisted public fields, beneficiary
-redaction, and the planned publication approval workflow. It is grounded in `server/records.ts` and
-the response tests in `tests/public-programme-privacy.test.ts` and `tests/public-api-docs.test.ts`.
+redaction, and programme publication history. It is grounded in `server/records.ts`, the
+`migrations/030_programme_publications.sql` schema, and response tests including
+`tests/public-programme-privacy.test.ts`.
 
 For the full query-parameter reference and pagination headers, see [Public API](public-api.md). For
 route authorization across all roles, see [API](api.md). For verification statuses and reconciliation
@@ -18,33 +19,40 @@ boundaries, see [Payment verification and reconciliation](payment-verification-a
   and `note`, and strips sensitive transaction details from `verification`.
 - **Money sent and aid delivered are separate.** `summary.byStatus` reports amounts recorded as sent
   per status and asset. Public output never claims delivery, wallet control, or beneficiary impact.
-- **Implemented vs. planned roadmap scope.** Explicit publication approval workflows and
-  unpublished-record filtering (`#291`, `#292`, `#296`) are tracked separately and are **not yet
-  implemented on `main`**. Each section below marks what is live today versus planned so contributors
-  do not rely on unsupported fields or endpoints.
+- **Implemented vs. planned roadmap scope.** Append-only programme publication decisions and
+  publication-aware public API filtering (`#289`) are implemented. An application workflow for
+  making those decisions (`#291`, `#292`, `#296`) is **not yet implemented on `main`**; there is no
+  automatic publication.
 
 All examples on this page use synthetic data.
 
 ## Publication approval workflow
 
-### Planned workflow (`#291`, `#292`, `#296` — not yet implemented on `main`)
+### Stored publication history (`migrations/030_programme_publications.sql`, `#289`)
 
-The planned publication model separates internal drafting/review from public visibility:
+The schema stores explicit publication decisions separately from programme content:
 
-- Records and programme summaries remain unpublished while in draft or awaiting approval.
-- Explicit publication approval is required before a record or programme enters public API output.
-- Public endpoints must exclude unpublished records and never leak beneficiary identity, internal
-  review notes, or evidence files.
+- A programme with no publication events is private. The first event must explicitly publish a
+  selected version; a withdrawal is a subsequent event retaining that selected version.
+- Every event records its actor and timestamp. Events are sequential, alternate between published
+  and withdrawn, and cannot be updated or deleted by the runtime role.
+- The event table contains no beneficiary data, evidence keys, or public content. Public response
+  fields continue to be controlled by the explicit allowlist documented below.
 
-### Current behavior on `main` (`server/records.ts`)
+### Public API publication gate
 
-On current `main`, there is no separate publication approval state or `published` column on
-`aid_records`:
+`server/records.ts` uses publication history as a visibility gate:
 
-- `GET /api/transparency` and `GET /api/records/:id` query `aid_records` directly and apply the
-  `publicRecord` privacy projection to every record returned to anonymous callers or non-owner
-  sessions.
-- No `publicationStatus`, `published`, or `approvedAt` field is returned on `main`.
+- `GET /api/transparency` includes only records linked to a batch in a programme whose latest
+  publication event is `published`. An organization's active workspace can still view its own
+  records, and admins retain their existing access. Summary totals and facets use the same
+  visibility boundary.
+- `GET /api/records/:id` returns `404` for unpublished records to callers without private access.
+  The owning organization, an admin, and the beneficiary viewing their own record retain existing
+  private access.
+- Records not linked to a published programme remain private to public callers. Publication events
+  must be explicitly inserted through the database role; this change adds no automatic publication
+  or publication-management HTTP endpoint.
 - Passing an unsupported status such as `?status=draft` or `?status=unpublished` to
   `GET /api/transparency` is rejected with HTTP `400` and `{ "error": "Invalid status filter." }`.
 

@@ -92,8 +92,11 @@ function recordRow(consent: boolean) {
   };
 }
 
-function mockTransparencyQueries(consent: boolean) {
+function mockTransparencyQueries(consent: boolean, published = true) {
   return vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
+    if (!published && sql.includes('programme_publication_events')) {
+      return { rows: [], rowCount: 0 };
+    }
     if (sql.includes('SELECT ARRAY(')) {
       return {
         rows: [{ organizations: [organizationWallet], assets: ['USDC'] }],
@@ -156,6 +159,30 @@ describe('public transparency privacy allowlist', () => {
     expect(record.recipientAddress).toBe('');
     expect(record.txHash).toBe('');
     expect(record.note).toBe('');
+  });
+
+  it('keeps unpublished programme records out of public list and detail responses', async () => {
+    mockTransparencyQueries(false, false);
+
+    const list = await request(app).get('/api/transparency');
+    expect(list.status).toBe(200);
+    expect(list.body.records).toEqual([]);
+    expect(list.body.total).toBe(0);
+
+    const detail = await request(app).get('/api/records/record-1');
+    expect(detail.status).toBe(404);
+    expect(detail.body).toEqual({ error: 'Record not found.' });
+  });
+
+  it('preserves private record access for the owning organization', async () => {
+    mockTransparencyQueries(false, false);
+    sessionAs('organization', organizationWallet);
+
+    const response = await request(app).get('/api/records/record-1');
+    expect(response.status).toBe(200);
+    expect((response.body as { record: Record<string, unknown> }).record.recipientAddress).toBe(
+      recipientWallet,
+    );
   });
 
   it('returns only allowlisted fields on a public record and its verification', async () => {
