@@ -14,6 +14,9 @@ export type ValidationResult<T> = { ok: true; value: T } | { ok: false; error: s
 
 export type Network = 'testnet' | 'mainnet';
 
+export const WALLET_ROLES = ['donor', 'organization', 'beneficiary', 'admin'] as const;
+export type WalletRole = (typeof WALLET_ROLES)[number];
+
 const AMOUNT_PATTERN = /^(\d{1,20})(?:\.(\d{1,7}))?$/;
 const MAX_STROOPS = 9_223_372_036_854_775_807n;
 const ASSET_CODE_PATTERN = /^[A-Z0-9]{1,12}$/;
@@ -104,6 +107,10 @@ export function readStellarAddress(value: unknown, label: string): ValidationRes
   return typeof value === 'string' && StrKey.isValidEd25519PublicKey(value)
     ? succeed(value)
     : fail(`${label} must be a valid Stellar address.`);
+}
+
+export function readWalletRole(value: unknown): ValidationResult<WalletRole> {
+  return readEnum<WalletRole>(value, 'Role', WALLET_ROLES);
 }
 
 /**

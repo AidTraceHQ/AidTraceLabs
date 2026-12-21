@@ -83,6 +83,14 @@ Requirements: Node.js 20+, npm, and PostgreSQL. Local PostgreSQL can be run with
    npm run db:seed-admin
    ```
 
+   To assign or update a wallet role (`donor`, `organization`, `beneficiary`, or `admin`) in a local development database without writing SQL manually:
+
+   ```sh
+   npm run db:grant-role -- <wallet-address> <role>
+   ```
+
+   This command refuses production targets (`NODE_ENV=production` or matching `PRODUCTION_DATABASE_HOST`).
+
 4. Start the API and web app:
 
    ```sh
@@ -110,7 +118,7 @@ Database-backed tests require `TEST_DATABASE_URL` to point to a dedicated test d
 ```text
 server/          Express API, authentication, records, and Stellar verification
 migrations/      PostgreSQL schema migrations
-scripts/         Migration and admin-seed commands
+scripts/         Migration, role-grant, and admin-seed commands
 src/             React application and API/wallet clients
 tests/           Vitest and Supertest coverage
 docs/             Architecture, API, security, deployment, and backlog notes

@@ -9,8 +9,8 @@ import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
 import { publicReadIpRateLimit } from './rate-limits.js';
+import { WALLET_ROLES, type WalletRole as Role } from './validation/organization.js';
 
-type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
 type Network = 'testnet' | 'mainnet';
 type RecordStatus = 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending' | 'voided';
 type Cursor = { createdAt: string; id: string };
@@ -87,7 +87,7 @@ const recordStatuses = new Set<RecordStatus>([
   'pending',
   'voided',
 ]);
-const roleValues = new Set<Role>(['donor', 'organization', 'beneficiary', 'admin']);
+const roleValues = new Set<Role>(WALLET_ROLES);
 const amountPattern = /^(\d+)(?:\.(\d{1,7}))?$/;
 const router = Router();
 const pseudonymSecret = resolvePseudonymSecret();
