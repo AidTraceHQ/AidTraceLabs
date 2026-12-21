@@ -6,14 +6,21 @@ data off-chain and out of public URLs: it stores evidence bytes keyed by an
 evidence id, never provisions a public bucket, and never hands out an
 unauthenticated URL.
 
+The `evidence_metadata` database table stores an evidence id, private object
+key, lowercase SHA-256 digest, submitting wallet, creation time, and related
+aid record id. It has no public URL or beneficiary personal-data fields. Its
+digest check confirms the expected hash format; a matching hash proves that
+bytes are unchanged, not that their contents or any related claim are true.
+
 ## Purpose
 
 A narrow adapter separates evidence storage from business logic. Payment
 verified, delivery reported, acknowledged, and independently verified remain
-distinct lifecycle stages recorded against an evidence object; the adapter only
-persists and returns the bytes. Personal data stays private and off-chain. The
-sha256 digest recorded with each object proves byte integrity only — it is not a
-claim of truth, authenticity, or eligibility.
+distinct lifecycle stages recorded against an evidence object; metadata does
+not mark any of those stages verified. The adapter only persists and returns
+the bytes. Personal data stays private and off-chain. The sha256 digest
+recorded with each object proves byte integrity only — it is not a claim of
+truth, authenticity, or eligibility.
 
 ## Module
 
