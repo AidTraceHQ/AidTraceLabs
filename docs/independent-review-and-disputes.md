@@ -1,9 +1,11 @@
 # Independent review, conflicts, and disputes
 
 This page documents how AidTrace handles independent reviewer assignments, conflict-of-interest
-boundaries, review reports, dispute history, append-only versioned corrections, and risk
-indicators. It is grounded in `server/auditor-assignments.ts`, `server/risk-indicators.ts`,
-`migrations/029_auditor_assignments.sql`, and `migrations/027_disputes.sql`.
+boundaries, review reports, dispute history, append-only versioned corrections, risk indicators,
+and assigned auditor evidence access. It is grounded in `server/auditor-assignments.ts`,
+`server/auditor-evidence-access.ts`, `server/risk-indicators.ts`,
+`migrations/026_verification_reports.sql`, `migrations/027_disputes.sql`,
+and `migrations/029_auditor_assignments.sql`.
 
 For payment verification boundaries, see
 [Payment verification and reconciliation](payment-verification-and-reconciliation.md). For public
