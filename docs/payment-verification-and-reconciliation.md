@@ -4,7 +4,8 @@ This page documents how AidTrace validates payment fields, assigns verification 
 duplicate transaction references, separates payment checks from delivery, and calculates
 reconciliation totals. It is grounded in `server/stellar-verification.ts`, `server/records.ts`,
 `server/reverification.ts`, `migrations/002_unique_network_tx_hash.sql`,
-`migrations/018_disbursement_batches.sql`, and `migrations/027_disputes.sql`.
+`migrations/018_disbursement_batches.sql`, `migrations/027_disputes.sql`, and
+`migrations/031_verification_outcomes.sql`.
 
 For operator troubleshooting and Horizon limits, see [Payment verification](payment-verification.md)
 and [Payment recording boundary](payment-recording.md). For public response redaction, see
@@ -22,10 +23,9 @@ and [Payment recording boundary](payment-recording.md). For public response reda
   operation on the selected network at `checkedAt`. It does not establish beneficiary identity,
   wallet control, beneficiary consent, physical delivery of goods or services, intended fund usage,
   or real-world impact.
-- **Implemented vs. planned roadmap scope.** Batch-linked verification (`#257`), a dedicated
-  `duplicate` verification status (`#258`), and a batch-scoped reconciliation service (`#259`) are
-  tracked separately and are not yet implemented on `main`. Each section below marks what is live
-  today versus planned.
+- Batch-linked verification and explicit verification outcomes are implemented. The duplicate
+  network/hash uniqueness constraint remains in place; a `duplicate` outcome is not inferred by
+  relaxing that constraint.
 
 All examples on this page use synthetic data.
 
@@ -39,7 +39,7 @@ network.
 | Field              | Validation / storage rule                                                                | Horizon comparison rule                                                                                                                               |
 | ------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `network`          | Required: `testnet` or `mainnet`.                                                        | Selects the Horizon endpoint (`HORIZON_TESTNET_URL` or `HORIZON_MAINNET_URL`). A hash on one network never verifies a record on the other.            |
-| `txHash`           | Optional at creation; if supplied, must be 64 hexadecimal characters (stored lowercase). | Looked up at `/transactions/:txHash` and `/transactions/:txHash/operations`. Empty hash produces `unverified`; invalid format returns `400` on write. |
+| `txHash`           | Optional at creation; if supplied, must be 64 hexadecimal characters (stored lowercase). | Looked up at `/transactions/:txHash` and `/transactions/:txHash/operations`. Empty hash produces `manual-review`; invalid format returns `400` on write. |
 | `organization`     | Derived from the session's active organization wallet (valid Stellar Ed25519 key).       | Matched against operation `from`, `funder`, or `source_account`, falling back to transaction `source_account`.                                        |
 | `recipientAddress` | Required valid Stellar Ed25519 public key.                                               | Matched against operation `to` or `destination` (or `account` for `create_account`).                                                                  |
 | `amount`           | Positive decimal with at most 7 decimal places, up to `9223372036854775807` stroops.     | Exact integer stroop equality (`10^7` stroops per unit). Uses `starting_balance` for `create_account` and `destination_amount` for strict-send paths. |
@@ -59,10 +59,10 @@ If a transaction includes a memo (`text`, `id`, `hash`, or `return`), AidTrace c
 
 1. **Missing or invalid target fields fail closed.** Calling `checkTransaction` with an empty hash
    or any missing/invalid required field (`network`, `txHash`, `organizationWallet`,
-   `recipientWallet`, positive `amountStroops`, or `assetCode`) returns `unverified` immediately
+   `recipientWallet`, positive `amountStroops`, or `assetCode`) returns `manual-review` immediately
    before contacting Horizon (`incompletePaymentReason` in `server/stellar-verification.ts`).
-2. **Failed or non-payment transactions produce `mismatch`.** If Horizon returns
-   `successful: false`, or if the transaction contains only non-payment operations (for example
+2. **Failed or non-payment transactions are distinct.** If Horizon returns `successful: false`,
+   the outcome is `failed`; if the transaction contains only non-payment operations (for example
    `manage_data`, claimable balances, or contract calls), the result is `mismatch`.
 3. **Partial or split matches produce `mismatch`.** Even a one-stroop difference, wrong issuer,
    wrong sender, wrong destination, or fields matching across two separate operations in the same
@@ -78,9 +78,13 @@ incrementing `record.version`.
 | Status       | Meaning                                                                                                                                                        | Cached / retried behavior                                                                                         |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `verified`   | Transaction succeeded on the selected network and one payment-like operation matched all required fields.                                                      | Cached for 1 hour on `POST /api/records/:id/verify`; eligible for scheduled re-checks after 24 hours.             |
-| `mismatch`   | Transaction exists on the selected network, but failed or did not contain a single matching payment operation.                                                 | Cached for 1 hour; `differences` explains what failed and best-matching operation evidence is stored.             |
+| `mismatch`   | Transaction succeeded but did not contain a single matching payment operation.                                                                                | Cached for 1 hour; `differences` explains what failed and best-matching operation evidence is stored.             |
 | `not-found`  | Horizon returned HTTP `404` for `txHash` on the selected network.                                                                                              | Not cached; manual `POST /api/records/:id/verify` and scheduled `npm run records:reverify` retry immediately.     |
-| `unverified` | Record has no transaction hash (or an incomplete payment tuple was passed directly to `checkTransaction`).                                                     | No Horizon call is made until a hash is added via `PUT /api/records/:id`.                                         |
+| `failed`     | Horizon found the transaction and explicitly reported `successful: false`.                                                                                   | Not cached; distinguish from a successful transaction with mismatched payment details.                            |
+| `reversed`   | A payment was explicitly classified as reversed; a hash lookup alone cannot infer a later reversal.                                                          | Requires review of the relevant payment evidence.                                                                 |
+| `duplicate`  | A payment reference was explicitly classified as duplicated.                                                                                                | Existing `(network, tx_hash)` uniqueness still rejects a second record with the same reference.                   |
+| `manual-review` | Required payment details are missing or invalid, so no Horizon lookup is made.                                                                              | Complete the payment details before requesting verification; a hash alone never verifies.                         |
+| `unverified` | Legacy stored result, or an external reference that is recorded without Stellar verification.                                                                | Kept readable for compatibility; new incomplete Stellar payments use `manual-review`.                            |
 | `pending`    | Check has not finished yet, or Horizon was unreachable, misconfigured, timed out (>10s), oversized (>1 MiB), or exceeded the 4,000-operation pagination bound. | Not cached; `pending` is an indeterminate operational state, not proof that the payment failed.                   |
 | `voided`     | Record was voided with a reason (at least 5 characters) via `POST /api/records/:id/void`.                                                                      | Permanent terminal record status; does not delete the row or reverse any payment. Skipped by scheduled re-checks. |
 
@@ -93,10 +97,8 @@ incrementing `record.version`.
   reveals the existing record's ID, organization, or beneficiary. The same hash on a different
   network (`testnet` vs. `mainnet`) is permitted by the composite constraint because networks are
   verified independently.
-- **Planned (`#257`, `#258` — not yet implemented on `main`):** Batch-linked verification wiring
-  (`#257`) and reporting reused active references with an explicit `duplicate` verification status
-  (`#258`) are planned extensions. On current `main`, `duplicate` is not a valid `status` filter on
-  `GET /api/transparency` (passing `?status=duplicate` returns HTTP `400`).
+- The `duplicate` status is an explicit outcome, but duplicate references are still rejected with
+  HTTP `409`; this migration does not relax the uniqueness constraint or create duplicate records.
 
 ## Separating payment verification from delivery
 
@@ -122,9 +124,9 @@ and `records`, independent of `limit` and `cursor`:
   floating-point arithmetic) and formatted back to decimal strings via `stroopsToAmount`.
 - Rows are grouped strictly by `(status, asset)` and ordered by `status, asset`. Different assets
   are never summed together.
-- `verified` amounts, unresolved states (`mismatch`, `not-found`, `pending`, `unverified`), and
-  `voided` amounts stay separated so reviewers never mistake recorded or unresolved figures for
-  verified transfers.
+- `verified` amounts, unresolved states (`mismatch`, `not-found`, `failed`, `reversed`, `duplicate`,
+  `manual-review`, `pending`, `unverified`), and `voided` amounts stay separated so reviewers never
+  mistake recorded or unresolved figures for verified transfers.
 - All amounts in `summary.byStatus` are **money recorded as sent**, not aid delivered.
 
 Example `summary` payload matching `GET /api/transparency`:

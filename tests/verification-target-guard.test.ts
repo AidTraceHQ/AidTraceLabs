@@ -300,13 +300,15 @@ describe('missing target fields never produce VERIFIED', () => {
 
     expect(checkSpy).not.toHaveBeenCalled();
     expect(mock.fetchMock).not.toHaveBeenCalled();
-    expect(outcome).toMatchObject({ outcome: 'stored', snapshot: { status: 'unverified' } });
+    expect(outcome).toMatchObject({ outcome: 'stored', snapshot: { status: 'manual-review' } });
     const stored = storedResult(db.state.results[0]);
-    expect(stored.status).toBe('unverified');
+    expect(stored.status).toBe('manual-review');
     expect(stored.reason).toBe(
-      'Verification target is incomplete: missing or invalid ' + field + '.',
+      'Verification target is incomplete: missing or invalid ' +
+        field +
+        '. The payment requires manual review.',
     );
-    expect(db.state.statusUpdates).toEqual([[recordId, 'unverified']]);
+    expect(db.state.statusUpdates).toEqual([[recordId, 'manual-review']]);
   });
 
   it('keeps the known network and reference on an incomplete result', async () => {
@@ -340,7 +342,11 @@ describe('missing target fields never produce VERIFIED', () => {
 
     expect(missingTargetFields(hashOnly)).toEqual(['sender', 'recipient', 'amount', 'asset']);
     const result = await verifyDisbursementTarget(hashOnly);
-    expect(result).toMatchObject({ status: 'unverified', network: 'testnet', reference: txHash });
+    expect(result).toMatchObject({
+      status: 'manual-review',
+      network: 'testnet',
+      reference: txHash,
+    });
     expect(checkSpy).not.toHaveBeenCalled();
     expect(mock.fetchMock).not.toHaveBeenCalled();
   });

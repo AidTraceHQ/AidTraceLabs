@@ -11,8 +11,21 @@ export type AidPayment = {
   assetIssuer: string | null;
 };
 
+export const verificationStatuses = [
+  'pending',
+  'verified',
+  'mismatch',
+  'not-found',
+  'failed',
+  'reversed',
+  'duplicate',
+  'manual-review',
+] as const;
+
+export type VerificationStatus = (typeof verificationStatuses)[number];
+
 export type Verification = {
-  status: 'verified' | 'mismatch' | 'not-found' | 'unverified' | 'pending';
+  status: VerificationStatus | 'unverified';
   checkedAt: string;
   // Network and transaction reference the result was checked against. Absent on results
   // stored before they were persisted.
@@ -264,15 +277,20 @@ async function runCheck(
   const checkedAt = new Date().toISOString();
   if (!record.txHash) {
     return {
-      status: 'unverified',
+      status: 'manual-review',
       checkedAt,
       differences: [],
-      reason: 'No transaction hash was supplied.',
+      reason: 'No transaction hash was supplied; the payment requires manual review.',
     };
   }
   const incomplete = incompletePaymentReason(record);
   if (incomplete) {
-    return { status: 'unverified', checkedAt, differences: [], reason: incomplete };
+    return {
+      status: 'manual-review',
+      checkedAt,
+      differences: [],
+      reason: incomplete + ' The payment requires manual review.',
+    };
   }
   let base: URL;
   try {
@@ -321,9 +339,9 @@ async function runCheck(
   const link = explorerLink(record.network, record.txHash);
   if (transaction.successful === false) {
     return {
-      status: 'mismatch',
+      status: 'failed',
       checkedAt,
-      differences: ['Transaction is marked unsuccessful on Stellar.'],
+      differences: ['Transaction failed on Stellar.'],
       ledger: transaction.ledger,
       createdAt: transaction.created_at,
       sourceAccount: transaction.source_account,

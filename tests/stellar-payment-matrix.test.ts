@@ -143,11 +143,11 @@ describe('transaction success', () => {
     expect((await checkTransaction(xlmPayment())).status).toBe('verified');
   });
 
-  it('never verifies a transaction marked unsuccessful, even with a matching operation', async () => {
+  it('classifies a transaction marked unsuccessful as failed, even with a matching operation', async () => {
     stubHorizon([xlmOperation], { successful: false, source_account: organization, ledger: 7 });
     const result = await checkTransaction(xlmPayment());
-    expect(result.status).toBe('mismatch');
-    expect(result.differences).toEqual(['Transaction is marked unsuccessful on Stellar.']);
+    expect(result.status).toBe('failed');
+    expect(result.differences).toEqual(['Transaction failed on Stellar.']);
   });
 
   it('stays pending when Horizon does not state whether the transaction succeeded', async () => {
@@ -198,7 +198,7 @@ describe('a transaction hash alone is never enough', () => {
   it('returns unverified without calling Horizon when the hash is missing', async () => {
     const fetchMock = stubHorizon([xlmOperation]);
     const result = await checkTransaction(xlmPayment({ txHash: '' }));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -211,14 +211,14 @@ describe('a transaction hash alone is never enough', () => {
   ])('does not verify a hash recorded without the %s', async (_name, overrides) => {
     const fetchMock = stubHorizon([xlmOperation]);
     const result = await checkTransaction(xlmPayment(overrides));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not verify a reference that is not a transaction hash', async () => {
     const fetchMock = stubHorizon([xlmOperation]);
     const result = await checkTransaction(xlmPayment({ txHash: 'not-a-hash' }));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -294,7 +294,7 @@ describe('the same reference on different networks stays separate', () => {
   it('refuses a network that is not supported', async () => {
     const fetchMock = stubHorizon([xlmOperation]);
     const result = await checkTransaction(xlmPayment({ network: 'futurenet' as never }));
-    expect(result.status).toBe('unverified');
+    expect(result.status).toBe('manual-review');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -31,7 +31,7 @@ All parameters are optional. Every value is a string of at most 160 characters.
 | Parameter      | Meaning                                                                        | Valid values                                                               |
 | -------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `network`      | Only records on this network.                                                  | `testnet` or `mainnet`.                                                    |
-| `status`       | Only records with this status.                                                 | `verified`, `mismatch`, `not-found`, `unverified`, `pending`, or `voided`. |
+| `status`       | Only records with this status.                                                 | `verified`, `mismatch`, `not-found`, `failed`, `reversed`, `duplicate`, `manual-review`, `pending`, legacy `unverified`, or `voided`. |
 | `organization` | Only records from this organization wallet.                                    | A valid Stellar public key.                                                |
 | `asset`        | Only records in this asset.                                                    | 1 to 12 letters or digits. Matched case-insensitively.                     |
 | `from`, `to`   | Only records with a disbursement date on or after `from` or on or before `to`. | A real calendar date as `YYYY-MM-DD`. `from` must not be later than `to`.  |
