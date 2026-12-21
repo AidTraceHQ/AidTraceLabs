@@ -7,6 +7,11 @@ import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-l
 import { recordsRouter } from './records.js';
 import { paymentImportRouter } from './payment-import.js';
 import { databaseUnavailableResponse } from './database-errors.js';
+import {
+  createPostgresVerificationReportStore,
+  createVerificationReportRouter,
+  createVerificationReportService,
+} from './verification-reports.js';
 
 const app = express();
 
@@ -21,6 +26,13 @@ app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
 app.use(auditorAssignmentRouter);
+app.use(
+  createVerificationReportRouter({
+    service: createVerificationReportService({
+      store: createPostgresVerificationReportStore(),
+    }),
+  }),
+);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
   response.set('Cache-Control', 'no-store').json({ ok: true, service: 'aidtrace-wallet-api' });
