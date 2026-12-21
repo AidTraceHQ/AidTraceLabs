@@ -1,10 +1,12 @@
 # Independent review, conflicts, and disputes
 
 This page documents how AidTrace handles independent reviewer assignments, conflict-of-interest
-boundaries, private review reports, dispute history, append-only versioned corrections, and risk
-indicators. It is grounded in `server/auditor-assignments.ts`, `server/risk-indicators.ts`,
-`migrations/027_disputes.sql`, `migrations/029_auditor_assignments.sql`, and
-`migrations/031_review_reports.sql`.
+boundaries, review reports, dispute history, append-only versioned corrections, risk indicators,
+and assigned auditor evidence access. It is grounded in `server/auditor-assignments.ts`,
+`server/auditor-evidence-access.ts`, `server/risk-indicators.ts`,
+`migrations/026_verification_reports.sql`, `migrations/027_disputes.sql`,
+`migrations/029_auditor_assignments.sql`, and
+`migrations/031_verification_report_safeguards.sql`.
 
 For payment verification boundaries, see
 [Payment verification and reconciliation](payment-verification-and-reconciliation.md). For public
@@ -20,15 +22,15 @@ response redaction and privacy boundaries, see [Public API](public-api.md) and
   correct.
 - **Corrections append versions; history is never rewritten.** Assignment transitions append
   numbered rows in `auditor_assignment_versions` and matching `audit_events` entries in the same
-  transaction. Review report corrections append numbered report versions and audit entries.
+  transaction. Review report versions are immutable and each insert creates an audit entry.
   Original dispute metadata is immutable and disputes cannot be deleted.
-- **No public release of private reports.** Report bodies are stored separately and are not exposed
-  through public transparency endpoints. No actor-scoped report read route exists yet.
+- **No public release of private reports.** Reports are not exposed through public transparency
+  endpoints, and no report HTTP read route exists.
 - **Implemented vs. planned roadmap scope.** Programme-scoped auditor assignments (`#278`),
-  private versioned review report storage (`#288`), rule-based risk indicators, and the `disputes`
-  table (`#284`) are implemented on `main`. Standalone conflict-of-interest declarations
-  (`#279`, `#280`) and the dispute workflow/history API (`#285`) are tracked separately. Report
-  storage has no HTTP routes and is not exposed through public endpoints.
+  versioned review report storage (`#283`), risk indicators, the `disputes` table (`#284`), and
+  assigned auditor evidence access (`#470`) are implemented on `main`. Issue `#288` adds tests and
+  safeguards for report authorship and audit history. Standalone conflict-of-interest declarations
+  (`#279`, `#280`) and the dispute workflow/history API (`#285`) are tracked separately.
 
 All examples on this page use synthetic data.
 
@@ -125,17 +127,48 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
   declaration checks) are tracked in `#279` and `#280`. Do not assume standalone conflict
   declaration endpoints exist on current `main`.
 
-## Private review reports and versioned corrections
+## Review reports and versioned corrections
 
-- **Implemented today (`migrations/031_review_reports.sql`, `#288`):** A report is tied to an
-  auditor assignment and can be created only while that assignment is active. Its author must be
-  the assigned reviewer. The initial submission and every correction are immutable numbered
-  versions; corrections require a reason and each version insert creates an `audit_events` entry.
-  `aidtrace_runtime` has `SELECT` and `INSERT` only on report tables. There are no report HTTP
-  routes yet, and report bodies are never included in public transparency responses.
-- **Not implemented:** Report API routes and report access for organization owners or administrators
-  are not provided by the schema migration. Do not treat database permissions as an application
-  authorization interface.
+- **Implemented today:** The `verification_reports` and `verification_report_versions` tables
+  (`migrations/026_verification_reports.sql`) provide append-only, versioned independent review
+  reports with database triggers forbidding `UPDATE`/`DELETE`. Active reviewers can inspect
+  programme metadata and disbursement batches through `GET /api/programmes/:programmeId/review`.
+- **Implemented for #288 (`migrations/031_verification_report_safeguards.sql`):** Report submitters
+  and version authors must be the assigned reviewer. Versions are appended sequentially, and each
+  insert creates an `audit_events` entry. `aidtrace_runtime` has `SELECT` and `INSERT` privileges
+  only; database triggers also reject updates and deletes. There are no report HTTP endpoints, and
+  report data is not exposed through public transparency endpoints.
+- **Planned (`#283` — not yet implemented on `main`):** HTTP endpoints for submitting and
+  retrieving structured verification reports. When implemented, corrections will append new
+  numbered report versions rather than overwriting prior versions, and private reports will remain
+  restricted to authorized parties rather than published to public transparency endpoints.
+
+## Assigned auditor evidence access
+
+Implemented today in `server/auditor-evidence-access.ts` (`#470`).
+
+An assigned, non-conflicted auditor can download the evidence of an organization whose programme
+they actively review:
+
+- **Active assignment required.** `GET`-style read access is granted only while the auditor's
+  wallet holds an `active` assignment for a programme of the evidence's organization.
+  `requested`, `declined`, and `revoked` assignments grant nothing.
+- **No conflicts.** A wallet that is a member of the organization is conflicted and is denied,
+  even if an assignment row exists; structural independence is also enforced when assignments are
+  created in `server/auditor-assignments.ts`.
+- **Read-only surface.** The module exposes a download only. There is no upload, edit, or delete
+  path, and the underlying storage adapter provides read-only methods (`getMetadata`,
+  `readBytes`), so an auditor cannot modify or remove evidence files.
+- **Private files stay private.** Responses never include the storage key or storage URL, and
+  missing, unavailable, or unauthorized evidence all answer `404`, so a guessed ID reveals
+  nothing.
+- **Access is audited.** Every download writes an `evidence_downloaded` audit event with the
+  actor, evidence, organization, and access basis in the same request; if the audit event cannot
+  be written, no file is released. Audit wording describes the access neutrally and never labels
+  an organization fraudulent.
+- **Risk indicators stay signals.** Rules in `server/risk-indicators.ts` explain their trigger
+  with the exact notice that they are automated prompts for human review, not findings of
+  wrongdoing.
 
 ## Dispute history
 

@@ -134,8 +134,9 @@ describe('independent review and disputes documentation', () => {
     expect(doc).toMatch(/No public release of private reports/i);
     expect(doc).toMatch(/#278/);
     expect(doc).toMatch(/#288/);
-    expect(doc).toMatch(/`migrations\/031_review_reports\.sql`/);
+    expect(doc).toMatch(/`migrations\/031_verification_report_safeguards\.sql`/);
     expect(doc).toMatch(/#279.*#280/);
+    expect(doc).toMatch(/#283/);
     expect(doc).toMatch(/#285/);
     expect(doc).toMatch(/report HTTP/);
     for (const ruleId of RISK_RULE_IDS) {

@@ -47,8 +47,8 @@ integration('accountability workflow', () => {
     await runMigrations(owner);
     await owner.query(
       `GRANT SELECT, INSERT ON users, programmes, organization_memberships,
-       auditor_assignments, auditor_assignment_versions, review_reports,
-       review_report_versions, disputes, aid_records, audit_events,
+       auditor_assignments, auditor_assignment_versions, verification_reports,
+       verification_report_versions, disputes, aid_records, audit_events,
        disbursement_batches TO aidtrace_runtime`,
     );
     await owner.query(
@@ -99,42 +99,48 @@ integration('accountability workflow', () => {
     });
     await expect(
       runtime.query(
-        'INSERT INTO review_reports (id, assignment_id, author_wallet) VALUES ($1, $2, $3)',
-        [nextId('report'), assignment.id, reviewer],
+        `INSERT INTO verification_reports (
+           id, assignment_id, programme_id, organization_wallet, reviewer_wallet, submitted_by
+         ) VALUES ($1, $2, 'prog-accountability-1', $3, $4, $4)`,
+        [nextId('report'), assignment.id, organization, reviewer],
       ),
-    ).rejects.toMatchObject({ code: '23001' });
+    ).rejects.toMatchObject({ code: '23514' });
 
     await service.decide(reviewerActor, assignment.id, 'accept', {});
     await expect(
       runtime.query(
-        'INSERT INTO review_reports (id, assignment_id, author_wallet) VALUES ($1, $2, $3)',
-        [nextId('report'), assignment.id, member],
+        `INSERT INTO verification_reports (
+           id, assignment_id, programme_id, organization_wallet, reviewer_wallet, submitted_by
+         ) VALUES ($1, $2, 'prog-accountability-1', $3, $4, $5)`,
+        [nextId('report'), assignment.id, organization, reviewer, member],
       ),
-    ).rejects.toMatchObject({ code: '23503' });
+    ).rejects.toMatchObject({ code: '23001' });
     const reportId = nextId('report');
     await runtime.query(
-      'INSERT INTO review_reports (id, assignment_id, author_wallet) VALUES ($1, $2, $3)',
-      [reportId, assignment.id, reviewer],
+      `INSERT INTO verification_reports (
+         id, assignment_id, programme_id, organization_wallet, reviewer_wallet, submitted_by
+       ) VALUES ($1, $2, 'prog-accountability-1', $3, $4, $4)`,
+      [reportId, assignment.id, organization, reviewer],
     );
     await runtime.query(
-      `INSERT INTO review_report_versions
-         (report_id, author_wallet, version, state, body, changed_by)
-       VALUES ($1, $2, 1, 'submitted', 'The programme matches its approved records.', $2)`,
+      `INSERT INTO verification_report_versions (report_id, version, state, changed_by, note)
+       VALUES ($1, 1, 'submitted', $2, 'The programme matches its approved records.')`,
       [reportId, reviewer],
     );
 
     const report = await runtime.query(
-      `SELECT author_wallet, version, state, body, changed_by
-       FROM review_reports r JOIN review_report_versions v ON v.report_id = r.id
+      `SELECT r.submitted_by, v.version, v.state, v.note, v.changed_by
+       FROM verification_reports r
+       JOIN verification_report_versions v ON v.report_id = r.id
        WHERE r.id = $1`,
       [reportId],
     );
     expect(report.rows).toEqual([
       {
-        author_wallet: reviewer,
+        submitted_by: reviewer,
         version: 1,
         state: 'submitted',
-        body: 'The programme matches its approved records.',
+        note: 'The programme matches its approved records.',
         changed_by: reviewer,
       },
     ]);
@@ -147,33 +153,54 @@ integration('accountability workflow', () => {
     await service.decide(reviewerActor, assignment.id, 'accept', {});
     const reportId = nextId('report');
     await runtime.query(
-      'INSERT INTO review_reports (id, assignment_id, author_wallet) VALUES ($1, $2, $3)',
-      [reportId, assignment.id, reviewer],
+      `INSERT INTO verification_reports (
+         id, assignment_id, programme_id, organization_wallet, reviewer_wallet, submitted_by
+       ) VALUES ($1, $2, 'prog-accountability-2', $3, $4, $4)`,
+      [reportId, assignment.id, organization, reviewer],
     );
     await runtime.query(
-      `INSERT INTO review_report_versions
-         (report_id, author_wallet, version, state, body, changed_by)
-       VALUES ($1, $2, 1, 'submitted', 'Initial review.', $2)`,
+      `INSERT INTO verification_report_versions
+         (report_id, version, state, changed_by, note)
+       VALUES ($1, 1, 'submitted', $2, 'Initial review.')`,
       [reportId, reviewer],
     );
+    await expect(
+      runtime.query(
+        `INSERT INTO verification_report_versions
+           (report_id, version, state, changed_by, note)
+         VALUES ($1, 2, 'accepted', $2, 'Unauthorized correction.')`,
+        [reportId, member],
+      ),
+    ).rejects.toMatchObject({ code: '23001' });
+    await expect(
+      runtime.query(
+        `INSERT INTO verification_report_versions
+           (report_id, version, state, changed_by, note)
+         VALUES ($1, 3, 'accepted', $2, 'Skipped version.')`,
+        [reportId, reviewer],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
     await runtime.query(
-      `INSERT INTO review_report_versions
-         (report_id, author_wallet, version, state, body, correction_reason, changed_by)
-       VALUES ($1, $2, 2, 'corrected', 'Corrected review.', 'Clarified the total.', $2)`,
+      `INSERT INTO verification_report_versions
+         (report_id, version, state, changed_by, note)
+       VALUES ($1, 2, 'accepted', $2, 'Corrected review.')`,
       [reportId, reviewer],
     );
 
     const versions = await runtime.query(
-      `SELECT version, body FROM review_report_versions WHERE report_id = $1 ORDER BY version`,
+      `SELECT version, state, note
+       FROM verification_report_versions WHERE report_id = $1 ORDER BY version`,
       [reportId],
     );
     expect(versions.rows).toEqual([
-      { version: 1, body: 'Initial review.' },
-      { version: 2, body: 'Corrected review.' },
+      { version: 1, state: 'submitted', note: 'Initial review.' },
+      { version: 2, state: 'accepted', note: 'Corrected review.' },
     ]);
     const audit = await runtime.query(
       `SELECT actor_wallet, metadata_json->>'version' AS version FROM audit_events
-       WHERE metadata_json->>'reportId' = $1 ORDER BY (metadata_json->>'version')::int`,
+       WHERE metadata_json->>'reportId' = $1
+         AND action = 'verification_report_version_added'
+       ORDER BY (metadata_json->>'version')::int`,
       [reportId],
     );
     expect(audit.rows).toEqual([
@@ -181,9 +208,13 @@ integration('accountability workflow', () => {
       { actor_wallet: reviewer, version: '2' },
     ]);
     await expect(
-      owner.query("UPDATE review_report_versions SET body = 'Rewritten.' WHERE report_id = $1", [
-        reportId,
-      ]),
+      owner.query(
+        "UPDATE verification_report_versions SET note = 'Rewritten.' WHERE report_id = $1",
+        [reportId],
+      ),
+    ).rejects.toMatchObject({ code: '23001' });
+    await expect(
+      owner.query('DELETE FROM verification_report_versions WHERE report_id = $1', [reportId]),
     ).rejects.toMatchObject({ code: '23001' });
 
     const recordId = nextId('record');
