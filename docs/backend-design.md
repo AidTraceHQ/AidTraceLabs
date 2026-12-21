@@ -19,7 +19,7 @@ The Vite development server listens on port 5173 and proxies `/api` to port 3001
 
 ## Data Model
 
-All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `008_organization_memberships.sql` adds wallet-to-organization membership and a session's active organization. Membership rows cascade when their organization or member wallet is deleted; the active organization is cleared when that organization is deleted. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
+All application tables use PostgreSQL. Migration `001_initial_schema.sql` creates the initial tables and indexes below. The migration runner separately creates `schema_migrations` to track applied files. Migration `002_unique_network_tx_hash.sql` normalizes transaction hashes and adds the unique network/hash constraint. Migration `003_wallet_roles_updated_index.sql` adds an index for the admin role-list ordering. Migration `005_record_pagination_indexes.sql` adds the ordering index used by filtered record pages. Migration `008_organization_memberships.sql` adds wallet-to-organization membership and a session's active organization. Migration `011_organization_memberships.sql` adds a constrained role to each membership, defaulting existing memberships to `manager`. Membership rows cascade when their organization or member wallet is deleted; the active organization is cleared when that organization is deleted. Migration `018_disbursement_batches.sql` adds programme-scoped batches and record links. Batch membership links cascade when a batch is deleted; record, organization, and programme references otherwise use PostgreSQL's default restrictive behavior.
 
 ### `schema_migrations`
 
@@ -67,12 +67,13 @@ The wallet address is the organization's account used by payment-source verifica
 
 ### `organization_memberships`
 
-| Column                | Type          | Constraint/default                                                |
-| --------------------- | ------------- | ----------------------------------------------------------------- |
-| `organization_wallet` | `TEXT`        | Part of primary key; organization foreign key, cascades on delete |
-| `member_wallet`       | `TEXT`        | Part of primary key; user foreign key, cascades on delete         |
-| `granted_by`          | `TEXT`        | `NOT NULL`; user wallet that granted membership                   |
-| `created_at`          | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                          |
+| Column                | Type          | Constraint/default                                                                               |
+| --------------------- | ------------- | ------------------------------------------------------------------------------------------------ |
+| `organization_wallet` | `TEXT`        | Part of primary key; organization foreign key, cascades on delete                               |
+| `member_wallet`       | `TEXT`        | Part of primary key; user foreign key, cascades on delete                                       |
+| `granted_by`          | `TEXT`        | `NOT NULL`; user wallet that granted membership                                                  |
+| `created_at`          | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()`                                                                         |
+| `role`                | `TEXT`        | `NOT NULL DEFAULT 'manager'`; check in `owner`, `manager`, `recorder`, `auditor`                |
 
 Admins grant and revoke memberships through the protected organization-membership routes. The composite primary key prevents duplicate memberships; `organization_memberships_member_idx(member_wallet, organization_wallet)` supports listing a wallet's authorized workspaces.
 
