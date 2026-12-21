@@ -126,13 +126,25 @@ triggers (`auditor_assignments_append_only`) and `aidtrace_runtime` grants forbi
 
 ## Review reports and versioned corrections
 
-- **Implemented today:** Active reviewers can inspect programme metadata and disbursement batches
-  through `GET /api/programmes/:programmeId/review`, and all assignment state transitions are
-  recorded as append-only versions with audit events.
-- **Planned (`#283` — not yet implemented on `main`):** Structured independent review reports with
-  append-only correction versions are tracked in `#283`. When implemented, corrections will append
-  new numbered report versions rather than overwriting prior versions, and private reports will
-  remain restricted to authorized parties rather than published to public transparency endpoints.
+- **Implemented today (`server/verification-reports.ts`, `migrations/026_verification_reports.sql`,
+  `migrations/029_auditor_assignments.sql`):** Assigned, non-conflicted reviewers can submit an
+  independent report for a programme and finalize it as `under-review`, `accepted`, or `rejected`.
+  Submission starts version 1 in `submitted`; finalization and corrections append new numbered
+  versions instead of overwriting earlier ones. The organization owner, an organization member, an
+  admin, and unassigned wallets cannot submit, finalize, or correct; only the active assignment's
+  reviewer can. State changes append an audit event with the actor, subject, timestamp, from/to
+  states, expected version, and note.
+- API: `POST /api/verification-reports` submits for an `assignmentId`; `POST
+  /api/verification-reports/:reportId/finalize` (or `/accept` or `/reject`) finalizes; `POST
+  /api/verification-reports/:reportId/corrections` (or `/correct`) appends a correction. Reads are
+  available at `GET /api/verification-reports`, `GET /api/verification-reports/:reportId`,
+  `GET /api/verification-reports/:reportId/versions`, and
+  `GET /api/programmes/:programmeId/verification-reports`.
+- Reports are private. They are not published to public transparency endpoints, and their states
+  describe review outcomes only; they never label an organization fraudulent.
+- **Planned (`#283` UI work):** A dedicated reviewer console for submitting, finalizing, and
+  correcting reports is still separate from this API. The schema and append-only version rules are
+  implemented in `main`; no public release of private reports is assumed.
 
 ## Dispute history
 
