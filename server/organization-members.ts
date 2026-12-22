@@ -3,7 +3,9 @@ import { Router, type Request, type Response } from 'express';
 import { StrKey } from '@stellar/stellar-sdk';
 import { csrfMatches, getSession, rateLimit } from './auth.js';
 import { pool, withTransaction } from './db.js';
+import { integerEnvironmentVariable } from './environment.js';
 import { noStore, requireAllowedOrigin } from './http-security.js';
+import { createIpRateLimiter } from './rate-limits.js';
 
 type MemberRole = 'owner' | 'manager' | 'viewer';
 type Action =
@@ -11,6 +13,10 @@ type Action =
 type Result = 'success' | 'denied' | 'not_found' | 'conflict' | 'invalid';
 
 const router = Router();
+const memberRouteRateLimit = createIpRateLimiter(
+  integerEnvironmentVariable('ORG_MEMBERS_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000),
+  integerEnvironmentVariable('ORG_MEMBERS_RATE_LIMIT_MAX', 300),
+);
 const memberRoles = new Set<MemberRole>(['owner', 'manager', 'viewer']);
 const forbiddenMessage = 'Only organization owners can manage members.';
 
@@ -110,22 +116,27 @@ const toMember = (row: {
   updatedAt: row.updated_at.toISOString(),
 });
 
-router.get('/api/organizations/:organization/members', noStore, async (request, response) => {
-  const organization = param(request, 'organization');
-  if (!validAddress(organization)) return fail(response, 400, 'Invalid organization address.');
-  const access = await authorize(request, response, organization, false);
-  if (!access) return;
-  if (!access.isOwner) return fail(response, 403, forbiddenMessage);
-  if (!(await organizationExists(pool, organization)))
-    return fail(response, 404, 'Organization not found.');
-  const result = await pool.query(
-    `SELECT member_wallet, role, added_by, created_at, updated_at
+router.get(
+  '/api/organizations/:organization/members',
+  noStore,
+  memberRouteRateLimit,
+  async (request, response) => {
+    const organization = param(request, 'organization');
+    if (!validAddress(organization)) return fail(response, 400, 'Invalid organization address.');
+    const access = await authorize(request, response, organization, false);
+    if (!access) return;
+    if (!access.isOwner) return fail(response, 403, forbiddenMessage);
+    if (!(await organizationExists(pool, organization)))
+      return fail(response, 404, 'Organization not found.');
+    const result = await pool.query(
+      `SELECT member_wallet, role, added_by, created_at, updated_at
      FROM organization_members WHERE organization_wallet = $1
      ORDER BY created_at, member_wallet`,
-    [organization],
-  );
-  response.json({ members: result.rows.map(toMember) });
-});
+      [organization],
+    );
+    response.json({ members: result.rows.map(toMember) });
+  },
+);
 
 /** Shared shell for the three mutations: auth, audit-on-reject and a transaction. */
 function mutation(
@@ -168,6 +179,7 @@ function mutation(
 router.post(
   '/api/organizations/:organization/members',
   noStore,
+  memberRouteRateLimit,
   mutation(
     'organization_member_added',
     async ({ organization, actor, request, response, reject }) => {
@@ -223,6 +235,7 @@ router.post(
 router.patch(
   '/api/organizations/:organization/members/:address',
   noStore,
+  memberRouteRateLimit,
   mutation(
     'organization_member_role_changed',
     async ({ organization, actor, request, response, reject }) => {
@@ -273,6 +286,7 @@ router.patch(
 router.delete(
   '/api/organizations/:organization/members/:address',
   noStore,
+  memberRouteRateLimit,
   mutation(
     'organization_member_removed',
     async ({ organization, actor, request, response, reject }) => {
