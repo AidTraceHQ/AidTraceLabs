@@ -9,7 +9,7 @@ for a deployment you operate yourself.
 
 ## Hosting options
 
-Run the Express API on a Node.js 20+ host/container/VM connected to PostgreSQL, and serve the Vite build from a static host or the same reverse proxy. Prefer a same-origin HTTPS proxy for `/api`; the session cookie is Secure, HttpOnly, and SameSite=Lax. A cross-site frontend/API deployment may require cookie/CORS design changes and browser verification.
+Run the Express API on a Node.js 20 or 22 host/container/VM (the supported versions, declared in `engines` in `package.json` and `.nvmrc`) connected to PostgreSQL, and serve the Vite build from a static host or the same reverse proxy. Prefer a same-origin HTTPS proxy for `/api`; the session cookie is Secure, HttpOnly, and SameSite=Lax. A cross-site frontend/API deployment may require cookie/CORS design changes and browser verification.
 
 `Dockerfile` builds the API. `docker-compose.yml` describes a local API, Vite web server, and PostgreSQL service. Docker is unavailable in the current environment, so Compose has not been run or verified.
 
@@ -54,6 +54,8 @@ The API limits use express-rate-limit's default in-memory store, which is per pr
 ## Migrations and administrator seed
 
 Provision distinct PostgreSQL login roles before the first migration: `aidtrace_migration` owns migrated objects and has the privileges required to apply schema changes; `aidtrace_runtime` is the application's non-owner, non-superuser login. Configure `DATABASE_URL` with the runtime login and `DATABASE_URL_UNPOOLED` with the migration login. The runtime role must not own `audit_events`, inherit migration-owner privileges, or receive `UPDATE`/`DELETE` through another role. The same separation applies to `TEST_DATABASE_URL` (runtime) and `TEST_DATABASE_URL_UNPOOLED` (migration) on the dedicated test branch.
+
+`npm run db:migrate` connects with `DATABASE_URL_UNPOOLED` and falls back to `DATABASE_URL` only when `DATABASE_URL_UNPOOLED` is unset. When both are set, it checks before connecting that they name the same host, port, and database, and stops if they do not, so migrations never change a database the API does not use. The pooled (`-pooler`) and direct hostnames of the same Neon branch endpoint count as the same host, and so do `localhost`, `127.0.0.1`, and `::1`. If a migration's role guard rejects the connection (migration `005_audit_events_append_only` requires `aidtrace_migration`), the command explains that `DATABASE_URL_UNPOOLED` must use the `aidtrace_migration` login. Neither error prints passwords, tokens, or connection strings.
 
 Run `npm run db:migrate` as a deployment step before starting the API, using only the isolated development/test branch during development. Migration `005_audit_events_append_only` transfers `audit_events` ownership to the migration identity, removes public/runtime privileges, and grants the runtime role only `SELECT` and `INSERT`. For emergency audit maintenance, use the controlled `aidtrace_migration` owner credential through an approved operator session; never grant that credential to the application. This owner-level path can change or remove audit rows and does not protect against a database superuser. Set `ADMIN_WALLET` to a public G-address and run `npm run db:seed-admin` for first-time bootstrap; do not expose this command as a public route.
 
