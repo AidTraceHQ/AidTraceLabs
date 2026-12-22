@@ -150,6 +150,7 @@ describe('payment verification and reconciliation documentation', () => {
 
   it('matches GET /api/transparency reconciliation summary grouping and rejects unimplemented status filters', async () => {
     vi.spyOn(pool, 'query').mockImplementation((async (sql: string) => {
+      if (sql.includes('rate_limits')) return { rows: [], rowCount: 1 };
       if (sql.includes('GROUP BY r.status')) {
         return {
           rows: [

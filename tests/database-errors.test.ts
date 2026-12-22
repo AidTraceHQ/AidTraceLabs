@@ -67,6 +67,9 @@ describe('isTransientDatabaseError', () => {
   });
 });
 
+const readQueries = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.filter(([sql]) => !/rate_limits/.test(String(sql)));
+
 describe('transient database failures on public GET routes', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -80,7 +83,7 @@ describe('transient database failures on public GET routes', () => {
 
     const response = await request(app).get('/api/transparency');
 
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(readQueries(query)).toHaveLength(2);
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ error: 'database_unavailable' });
     expect(JSON.stringify(response.body)).not.toContain('do-not-leak-this');
@@ -105,7 +108,7 @@ describe('transient database failures on public GET routes', () => {
 
     const response = await request(app).get('/api/transparency');
 
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(readQueries(query)).toHaveLength(2);
     expect(response.status).toBe(503);
     expect(response.body).toEqual({ error: 'database_unavailable' });
     expect(JSON.stringify(response.body)).not.toContain('do-not-leak-this');

@@ -69,6 +69,9 @@ export function validateEnvironment(environment: NodeJS.ProcessEnv = process.env
   integerEnvironmentVariable('API_RATE_LIMIT_MAX', 120, 1, environment);
   integerEnvironmentVariable('AUTH_RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000, 1, environment);
   integerEnvironmentVariable('AUTH_RATE_LIMIT_MAX', 20, 1, environment);
+  integerEnvironmentVariable('PERSISTENT_PUBLIC_READ_RATE_LIMIT_MAX', 300, 1, environment);
+  integerEnvironmentVariable('BENEFICIARY_READ_RATE_LIMIT_MAX', 60, 1, environment);
+  integerEnvironmentVariable('RECORD_CREATE_RATE_LIMIT_MAX', 20, 1, environment);
   integerEnvironmentVariable('TRUST_PROXY_HOPS', 0, 0, environment);
 
   const publicAppOrigin = environment.PUBLIC_APP_ORIGIN;
