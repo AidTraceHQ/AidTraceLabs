@@ -9,6 +9,11 @@ import { resolvePseudonymSecret } from './pseudonym.js';
 import { checkTransaction, type Verification } from './stellar-verification.js';
 import { retryReadOnlyDatabase } from './database-errors.js';
 import { publicReadIpRateLimit } from './rate-limits.js';
+import {
+  assertOrganizationMembership,
+  validateAuditEntityReference,
+  type AuditEntityReference,
+} from './audit-entities.js';
 
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
 type Network = 'testnet' | 'mainnet';
@@ -325,10 +330,19 @@ async function writeAudit(
   recordId?: string,
   subject?: string,
   metadata: AuditMetadata = {},
+  entity?: AuditEntityReference,
 ) {
+  if (entity) {
+    validateAuditEntityReference(entity);
+    if (entity.organization) {
+      await assertOrganizationMembership(client, actor, entity.organization);
+    }
+  }
   await client.query(
-    `INSERT INTO audit_events (id, action, actor_wallet, subject_wallet, record_id, summary, metadata_json)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+    `INSERT INTO audit_events
+       (id, action, actor_wallet, subject_wallet, record_id, summary, metadata_json,
+        entity_type, entity_id, organization_wallet)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
     [
       randomBytes(16).toString('hex'),
       action,
@@ -337,6 +351,9 @@ async function writeAudit(
       recordId || null,
       summary.slice(0, 1000),
       JSON.stringify(metadata),
+      entity?.type ?? null,
+      entity?.id ?? null,
+      entity?.organization ?? null,
     ],
   );
 }
