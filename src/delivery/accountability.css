@@ -1,0 +1,152 @@
+.accountability-states {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+}
+
+.accountability-states-heading {
+  /* Screen-reader-only note that the four states are tracked separately. */
+}
+
+.accountability-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font:
+    700 10px 'DM Sans',
+    sans-serif;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.accountability-state:focus-visible {
+  outline: 3px solid #9389ff;
+  outline-offset: 2px;
+}
+
+.accountability-state:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.accountability-state-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.accountability-state-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.accountability-state-count {
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.9;
+}
+
+/* Distinct per-state colours never carry meaning alone: the label text and
+   symbol do. Colours only reinforce. */
+.accountability-state.payment_verified {
+  border-color: #5e50d8;
+  color: #5e50d8;
+}
+.accountability-state.payment_verified .accountability-state-symbol {
+  background: #5e50d8;
+  color: #fff;
+}
+.accountability-state.payment_verified .accountability-state-count {
+  color: #5e50d8;
+}
+
+.accountability-state.delivery_reported {
+  border-color: #b95c2c;
+  color: #b95c2c;
+}
+.accountability-state.delivery_reported .accountability-state-symbol {
+  background: #b95c2c;
+  color: #fff;
+}
+.accountability-state.delivery_reported .accountability-state-count {
+  color: #b95c2c;
+}
+
+.accountability-state.acknowledged {
+  border-color: #168b67;
+  color: #168b67;
+}
+.accountability-state.acknowledged .accountability-state-symbol {
+  background: #168b67;
+  color: #fff;
+}
+.accountability-state.acknowledged .accountability-state-count {
+  color: #168b67;
+}
+
+.accountability-state.independently_verified {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+.accountability-state.independently_verified .accountability-state-symbol {
+  background: #2563eb;
+  color: #fff;
+}
+.accountability-state.independently_verified .accountability-state-count {
+  color: #2563eb;
+}
+
+.app.dark .accountability-state.payment_verified {
+  border-color: #a78bfa;
+  color: #a78bfa;
+}
+.app.dark .accountability-state.payment_verified .accountability-state-count {
+  color: #a78bfa;
+}
+
+.app.dark .accountability-state.delivery_reported {
+  border-color: #f97316;
+  color: #f97316;
+}
+.app.dark .accountability-state.delivery_reported .accountability-state-count {
+  color: #f97316;
+}
+
+.app.dark .accountability-state.acknowledged {
+  border-color: #34d399;
+  color: #34d399;
+}
+.app.dark .accountability-state.acknowledged .accountability-state-count {
+  color: #34d399;
+}
+
+.app.dark .accountability-state.independently_verified {
+  border-color: #60a5fa;
+  color: #60a5fa;
+}
+.app.dark .accountability-state.independently_verified .accountability-state-count {
+  color: #60a5fa;
+}
+
+@media (max-width: 640px) {
+  .accountability-states {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}

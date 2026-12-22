@@ -48,7 +48,9 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
+import { ProgrammePage } from './public/ProgrammePage';
 import './fullstack.css';
+import { AccountabilityStates } from './delivery/AccountabilityStates.js';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
@@ -409,9 +411,10 @@ export default function App() {
   const formDialogRef = useRef<HTMLDivElement>(null);
   const detailDialogRef = useRef<HTMLElement>(null);
   const closeForm = useCallback(() => {
+    if (busy) return;
     if (formIsDirty && !window.confirm('You have unsaved changes. Discard them?')) return;
     setShowForm(false);
-  }, [formIsDirty]);
+  }, [busy, formIsDirty]);
   const closeDetail = useCallback(() => {
     setSelected(null);
     setRecordConflictId(null);
@@ -1115,30 +1118,33 @@ export default function App() {
       showRecordFieldError('txHash', recordFormErrorMessages.txHash);
       return;
     }
+    const submittedSnapshot = {
+      ...form,
+      csrfToken: session.csrfToken,
+      recipient: form.recipient.trim(),
+      recipientAddress: form.recipientAddress.trim(),
+      purpose: form.purpose.trim(),
+      amount: String(form.amount),
+      txHash: form.txHash.trim(),
+      note: form.note.trim(),
+    };
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/records', {
-        ...form,
-        csrfToken: session.csrfToken,
-        recipient: form.recipient.trim(),
-        recipientAddress: form.recipientAddress.trim(),
-        purpose: form.purpose.trim(),
-        amount: String(form.amount),
-        txHash: form.txHash.trim(),
-        note: form.note.trim(),
-      });
+      await api.post('/api/records', submittedSnapshot);
       setShowForm(false);
-      setForm({
-        ...form,
-        recipient: '',
-        recipientAddress: '',
-        purpose: '',
-        amount: '',
-        txHash: '',
-        note: '',
-        recipientConsent: false,
-      });
+      setForm((current) => ({
+        ...current,
+        recipient: current.recipient === form.recipient ? '' : current.recipient,
+        recipientAddress:
+          current.recipientAddress === form.recipientAddress ? '' : current.recipientAddress,
+        purpose: current.purpose === form.purpose ? '' : current.purpose,
+        amount: current.amount === form.amount ? '' : current.amount,
+        txHash: current.txHash === form.txHash ? '' : current.txHash,
+        note: current.note === form.note ? '' : current.note,
+        recipientConsent:
+          current.recipientConsent === form.recipientConsent ? false : current.recipientConsent,
+      }));
       await loadTransparency();
       notify('Disbursement saved and audit-logged.');
     } catch (e) {
@@ -1449,6 +1455,9 @@ export default function App() {
 
   return (
     <div className={`app${dark ? ' dark' : ''}`}>
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <header className="topbar">
         <a
           className="brand"
@@ -1538,7 +1547,7 @@ export default function App() {
         </span>
       </div>
 
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <section className="hero">
           <p className="eyebrow">
             <ShieldCheck size={14} /> TRANSPARENT AID. PUBLIC EVIDENCE.
@@ -1635,14 +1644,7 @@ export default function App() {
         {page === 'transparency' && (
           <section className="panel" id="public-ledger">
             <div className="section-head">
-              <div>
-                <p className="eyebrow">PUBLIC LEDGER</p>
-                <h2>Published aid records</h2>
-                <p>
-                  Records are public. Verified means the payment fields matched a successful Stellar
-                  transaction.
-                </p>
-              </div>
+              <ProgrammePage recordCount={ledgerTotal} />
               <div className="section-actions">
                 <button
                   className="button secondary compact"
@@ -1675,6 +1677,14 @@ export default function App() {
                 )}
               </div>
             </div>
+            <AccountabilityStates
+              counts={{
+                payment_verified: 2,
+                delivery_reported: 1,
+                acknowledged: 1,
+                independently_verified: 3,
+              }}
+            />
             <div className="summary-grid">
               <article>
                 <span>Published records</span>
@@ -1895,8 +1905,9 @@ export default function App() {
               {!ledgerHasMore && visibleAid.length > 0 && <p className="list-end">End of list</p>}
             </div>
             <p className="panel-foot">
-              A transaction hash alone does not establish impact. Review the on-chain evidence and
-              publish identifying information only with appropriate consent.
+              A verified payment confirms transaction fields on the Stellar network—not delivery,
+              real-world use of funds, or independent programme verification. The hash proves
+              integrity, not truth. Money sent and aid delivered are separate measures.
             </p>
           </section>
         )}
@@ -2472,287 +2483,299 @@ export default function App() {
                 className="icon-button"
                 type="button"
                 aria-label="Close form"
+                disabled={busy}
                 onClick={closeForm}
               >
                 <X size={17} />
               </button>
             </div>
-            <div className="form-grid">
-              <label>
-                Recipient name
-                <input
-                  id="record-recipient"
-                  ref={(element) => {
-                    recordFieldRefs.current.recipient = element;
-                  }}
-                  value={form.recipient}
-                  onChange={(event) => {
-                    setForm({ ...form, recipient: event.target.value });
-                    clearRecordFieldError('recipient');
-                  }}
-                  required
-                  maxLength={160}
-                  data-validation-field="recipient"
-                  aria-invalid={recordFieldError?.field === 'recipient' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'recipient' ? 'record-recipient-error' : undefined
-                  }
-                />
-                {recordFieldError?.field === 'recipient' && (
-                  <span className="field-error" id="record-recipient-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label>
-                Beneficiary Stellar address
-                <input
-                  id="record-recipient-address"
-                  ref={(element) => {
-                    recordFieldRefs.current.recipientAddress = element;
-                  }}
-                  value={form.recipientAddress}
-                  onChange={(event) => {
-                    setForm({ ...form, recipientAddress: event.target.value });
-                    clearRecordFieldError('recipientAddress');
-                  }}
-                  required
-                  maxLength={56}
-                  placeholder="G…"
-                  data-validation-field="recipientAddress"
-                  aria-invalid={recordFieldError?.field === 'recipientAddress' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'recipientAddress'
-                      ? 'record-recipient-address-error'
-                      : undefined
-                  }
-                />
-                {recordFieldError?.field === 'recipientAddress' && (
-                  <span className="field-error" id="record-recipient-address-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label>
-                Purpose
-                <input
-                  id="record-purpose"
-                  ref={(element) => {
-                    recordFieldRefs.current.purpose = element;
-                  }}
-                  value={form.purpose}
-                  onChange={(event) => {
-                    setForm({ ...form, purpose: event.target.value });
-                    clearRecordFieldError('purpose');
-                  }}
-                  required
-                  maxLength={240}
-                  data-validation-field="purpose"
-                  aria-invalid={recordFieldError?.field === 'purpose' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'purpose' ? 'record-purpose-error' : undefined
-                  }
-                />
-                {recordFieldError?.field === 'purpose' && (
-                  <span className="field-error" id="record-purpose-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label>
-                Amount
-                <input
-                  id="record-amount"
-                  ref={(element) => {
-                    recordFieldRefs.current.amount = element;
-                  }}
-                  type="number"
-                  min="0.0000001"
-                  step="0.0000001"
-                  value={form.amount}
-                  onChange={(event) => {
-                    setForm({ ...form, amount: event.target.value });
-                    clearRecordFieldError('amount');
-                  }}
-                  required
-                  data-validation-field="amount"
-                  aria-invalid={recordFieldError?.field === 'amount' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'amount' ? 'record-amount-error' : undefined
-                  }
-                />
-                {recordFieldError?.field === 'amount' && (
-                  <span className="field-error" id="record-amount-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label>
-                Asset
-                <select
-                  value={form.asset === 'XLM' || form.asset === 'USDC' ? form.asset : 'other'}
-                  onChange={(event) => {
-                    setForm({
-                      ...form,
-                      asset: event.target.value === 'other' ? '' : event.target.value,
-                      assetIssuer: event.target.value === 'XLM' ? '' : form.assetIssuer,
-                    });
-                    clearRecordFieldError('assetCode');
-                    clearRecordFieldError('assetIssuer');
-                  }}
-                >
-                  <option value="XLM">XLM</option>
-                  <option value="USDC">USDC</option>
-                  <option value="other">Other (enter asset code)</option>
-                </select>
-              </label>
-              {form.asset !== 'XLM' && (
+            <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <div className="form-grid">
                 <label>
-                  Asset code
+                  Recipient name
                   <input
-                    id="record-asset-code"
+                    id="record-recipient"
                     ref={(element) => {
-                      assetCodeInputRef.current = element;
-                      recordFieldRefs.current.assetCode = element;
+                      recordFieldRefs.current.recipient = element;
                     }}
-                    value={form.asset === 'USDC' ? 'USDC' : form.asset}
+                    value={form.recipient}
                     onChange={(event) => {
-                      setForm({ ...form, asset: event.target.value.toUpperCase() });
-                      clearRecordFieldError('assetCode');
+                      setForm({ ...form, recipient: event.target.value });
+                      clearRecordFieldError('recipient');
                     }}
                     required
-                    maxLength={12}
-                    data-validation-field="assetCode"
-                    aria-invalid={recordFieldError?.field === 'assetCode' || undefined}
+                    maxLength={160}
+                    data-validation-field="recipient"
+                    aria-invalid={recordFieldError?.field === 'recipient' || undefined}
                     aria-describedby={
-                      recordFieldError?.field === 'assetCode'
-                        ? 'record-asset-code-error'
-                        : undefined
+                      recordFieldError?.field === 'recipient' ? 'record-recipient-error' : undefined
                     }
                   />
-                  {recordFieldError?.field === 'assetCode' && (
-                    <span className="field-error" id="record-asset-code-error">
+                  {recordFieldError?.field === 'recipient' && (
+                    <span className="field-error" id="record-recipient-error">
                       {recordFieldError.message}
                     </span>
                   )}
                 </label>
-              )}
-              {form.asset !== 'XLM' && (
                 <label>
-                  Asset issuer
+                  Beneficiary Stellar address
                   <input
-                    id="record-asset-issuer"
+                    id="record-recipient-address"
                     ref={(element) => {
-                      recordFieldRefs.current.assetIssuer = element;
+                      recordFieldRefs.current.recipientAddress = element;
                     }}
-                    value={form.assetIssuer}
+                    value={form.recipientAddress}
                     onChange={(event) => {
-                      setForm({ ...form, assetIssuer: event.target.value });
+                      setForm({ ...form, recipientAddress: event.target.value });
+                      clearRecordFieldError('recipientAddress');
+                    }}
+                    required
+                    maxLength={56}
+                    placeholder="G…"
+                    data-validation-field="recipientAddress"
+                    aria-invalid={recordFieldError?.field === 'recipientAddress' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'recipientAddress'
+                        ? 'record-recipient-address-error'
+                        : undefined
+                    }
+                  />
+                  {recordFieldError?.field === 'recipientAddress' && (
+                    <span className="field-error" id="record-recipient-address-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
+                </label>
+                <label>
+                  Purpose
+                  <input
+                    id="record-purpose"
+                    ref={(element) => {
+                      recordFieldRefs.current.purpose = element;
+                    }}
+                    value={form.purpose}
+                    onChange={(event) => {
+                      setForm({ ...form, purpose: event.target.value });
+                      clearRecordFieldError('purpose');
+                    }}
+                    required
+                    maxLength={240}
+                    data-validation-field="purpose"
+                    aria-invalid={recordFieldError?.field === 'purpose' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'purpose' ? 'record-purpose-error' : undefined
+                    }
+                  />
+                  {recordFieldError?.field === 'purpose' && (
+                    <span className="field-error" id="record-purpose-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
+                </label>
+                <label>
+                  Amount
+                  <input
+                    id="record-amount"
+                    ref={(element) => {
+                      recordFieldRefs.current.amount = element;
+                    }}
+                    type="number"
+                    min="0.0000001"
+                    step="0.0000001"
+                    value={form.amount}
+                    onChange={(event) => {
+                      setForm({ ...form, amount: event.target.value });
+                      clearRecordFieldError('amount');
+                    }}
+                    required
+                    data-validation-field="amount"
+                    aria-invalid={recordFieldError?.field === 'amount' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'amount' ? 'record-amount-error' : undefined
+                    }
+                  />
+                  {recordFieldError?.field === 'amount' && (
+                    <span className="field-error" id="record-amount-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
+                </label>
+                <label>
+                  Asset
+                  <select
+                    value={form.asset === 'XLM' || form.asset === 'USDC' ? form.asset : 'other'}
+                    onChange={(event) => {
+                      setForm({
+                        ...form,
+                        asset: event.target.value === 'other' ? '' : event.target.value,
+                        assetIssuer: event.target.value === 'XLM' ? '' : form.assetIssuer,
+                      });
+                      clearRecordFieldError('assetCode');
                       clearRecordFieldError('assetIssuer');
                     }}
+                  >
+                    <option value="XLM">XLM</option>
+                    <option value="USDC">USDC</option>
+                    <option value="other">Other (enter asset code)</option>
+                  </select>
+                </label>
+                {form.asset !== 'XLM' && (
+                  <label>
+                    Asset code
+                    <input
+                      id="record-asset-code"
+                      ref={(element) => {
+                        assetCodeInputRef.current = element;
+                        recordFieldRefs.current.assetCode = element;
+                      }}
+                      value={form.asset === 'USDC' ? 'USDC' : form.asset}
+                      onChange={(event) => {
+                        setForm({ ...form, asset: event.target.value.toUpperCase() });
+                        clearRecordFieldError('assetCode');
+                      }}
+                      required
+                      maxLength={12}
+                      data-validation-field="assetCode"
+                      aria-invalid={recordFieldError?.field === 'assetCode' || undefined}
+                      aria-describedby={
+                        recordFieldError?.field === 'assetCode'
+                          ? 'record-asset-code-error'
+                          : undefined
+                      }
+                    />
+                    {recordFieldError?.field === 'assetCode' && (
+                      <span className="field-error" id="record-asset-code-error">
+                        {recordFieldError.message}
+                      </span>
+                    )}
+                  </label>
+                )}
+                {form.asset !== 'XLM' && (
+                  <label>
+                    Asset issuer
+                    <input
+                      id="record-asset-issuer"
+                      ref={(element) => {
+                        recordFieldRefs.current.assetIssuer = element;
+                      }}
+                      value={form.assetIssuer}
+                      onChange={(event) => {
+                        setForm({ ...form, assetIssuer: event.target.value });
+                        clearRecordFieldError('assetIssuer');
+                      }}
+                      required
+                      placeholder="G…"
+                      data-validation-field="assetIssuer"
+                      aria-invalid={recordFieldError?.field === 'assetIssuer' || undefined}
+                      aria-describedby={
+                        recordFieldError?.field === 'assetIssuer'
+                          ? 'record-asset-issuer-error'
+                          : undefined
+                      }
+                    />
+                    {recordFieldError?.field === 'assetIssuer' && (
+                      <span className="field-error" id="record-asset-issuer-error">
+                        {recordFieldError.message}
+                      </span>
+                    )}
+                  </label>
+                )}
+                <label>
+                  Network
+                  <select
+                    value={form.network}
+                    onChange={(event) =>
+                      setForm({ ...form, network: event.target.value as Network })
+                    }
+                  >
+                    <option value="testnet">Testnet</option>
+                    <option value="mainnet">Mainnet</option>
+                  </select>
+                </label>
+                <label>
+                  Disbursement date
+                  <input
+                    id="record-date"
+                    ref={(element) => {
+                      recordFieldRefs.current.date = element;
+                    }}
+                    type="date"
+                    value={form.date}
+                    onChange={(event) => {
+                      setForm({ ...form, date: event.target.value });
+                      clearRecordFieldError('date');
+                    }}
                     required
-                    placeholder="G…"
-                    data-validation-field="assetIssuer"
-                    aria-invalid={recordFieldError?.field === 'assetIssuer' || undefined}
+                    data-validation-field="date"
+                    aria-invalid={recordFieldError?.field === 'date' || undefined}
                     aria-describedby={
-                      recordFieldError?.field === 'assetIssuer'
-                        ? 'record-asset-issuer-error'
-                        : undefined
+                      recordFieldError?.field === 'date' ? 'record-date-error' : undefined
                     }
                   />
-                  {recordFieldError?.field === 'assetIssuer' && (
-                    <span className="field-error" id="record-asset-issuer-error">
+                  {recordFieldError?.field === 'date' && (
+                    <span className="field-error" id="record-date-error">
                       {recordFieldError.message}
                     </span>
                   )}
                 </label>
-              )}
-              <label>
-                Network
-                <select
-                  value={form.network}
-                  onChange={(event) => setForm({ ...form, network: event.target.value as Network })}
-                >
-                  <option value="testnet">Testnet</option>
-                  <option value="mainnet">Mainnet</option>
-                </select>
-              </label>
-              <label>
-                Disbursement date
-                <input
-                  id="record-date"
-                  ref={(element) => {
-                    recordFieldRefs.current.date = element;
-                  }}
-                  type="date"
-                  value={form.date}
-                  onChange={(event) => {
-                    setForm({ ...form, date: event.target.value });
-                    clearRecordFieldError('date');
-                  }}
-                  required
-                  data-validation-field="date"
-                  aria-invalid={recordFieldError?.field === 'date' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'date' ? 'record-date-error' : undefined
-                  }
-                />
-                {recordFieldError?.field === 'date' && (
-                  <span className="field-error" id="record-date-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label>
-                Stellar transaction hash (optional)
-                <input
-                  id="record-tx-hash"
-                  ref={(element) => {
-                    recordFieldRefs.current.txHash = element;
-                  }}
-                  value={form.txHash}
-                  onChange={(event) => {
-                    setForm({ ...form, txHash: event.target.value });
-                    clearRecordFieldError('txHash');
-                  }}
-                  maxLength={64}
-                  placeholder="64 hexadecimal characters"
-                  aria-invalid={recordFieldError?.field === 'txHash' || undefined}
-                  aria-describedby={
-                    recordFieldError?.field === 'txHash' ? 'record-tx-hash-error' : undefined
-                  }
-                />
-                {recordFieldError?.field === 'txHash' && (
-                  <span className="field-error" id="record-tx-hash-error">
-                    {recordFieldError.message}
-                  </span>
-                )}
-              </label>
-              <label className="full">
-                Note
-                <textarea
-                  value={form.note}
-                  onChange={(event) => setForm({ ...form, note: event.target.value })}
-                  maxLength={500}
-                  rows={3}
-                />
-              </label>
-              <label className="full">
-                <input
-                  type="checkbox"
-                  checked={form.recipientConsent}
-                  onChange={(event) => setForm({ ...form, recipientConsent: event.target.checked })}
-                />{' '}
-                I have explicit consent to publish the beneficiary name, wallet address, note and
-                transaction link.
-              </label>
-            </div>
+                <label>
+                  Stellar transaction hash (optional)
+                  <input
+                    id="record-tx-hash"
+                    ref={(element) => {
+                      recordFieldRefs.current.txHash = element;
+                    }}
+                    value={form.txHash}
+                    onChange={(event) => {
+                      setForm({ ...form, txHash: event.target.value });
+                      clearRecordFieldError('txHash');
+                    }}
+                    maxLength={64}
+                    placeholder="64 hexadecimal characters"
+                    aria-invalid={recordFieldError?.field === 'txHash' || undefined}
+                    aria-describedby={
+                      recordFieldError?.field === 'txHash' ? 'record-tx-hash-error' : undefined
+                    }
+                  />
+                  {recordFieldError?.field === 'txHash' && (
+                    <span className="field-error" id="record-tx-hash-error">
+                      {recordFieldError.message}
+                    </span>
+                  )}
+                </label>
+                <label className="full">
+                  Note
+                  <textarea
+                    value={form.note}
+                    onChange={(event) => setForm({ ...form, note: event.target.value })}
+                    maxLength={500}
+                    rows={3}
+                  />
+                </label>
+                <label className="full">
+                  <input
+                    type="checkbox"
+                    checked={form.recipientConsent}
+                    onChange={(event) =>
+                      setForm({ ...form, recipientConsent: event.target.checked })
+                    }
+                  />{' '}
+                  I have explicit consent to publish the beneficiary name, wallet address, note and
+                  transaction link.
+                </label>
+              </div>
+            </fieldset>
             <p className="form-hint">
               Only a successful payment with a matching organization source, destination, amount and
               asset can be verified on-chain.
             </p>
             <div className="form-actions">
-              <button className="button secondary" type="button" onClick={closeForm}>
+              <button
+                className="button secondary"
+                type="button"
+                disabled={busy}
+                onClick={closeForm}
+              >
                 Cancel
               </button>
               <button className="button primary" disabled={busy} type="submit">
