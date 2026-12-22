@@ -32,6 +32,7 @@ type AidRecord = {
   date: string;
   note: string;
   organization: string;
+  organizationId?: string;
   organizationName?: string;
   createdAt: string;
   status: RecordStatus;
@@ -57,6 +58,7 @@ type RecordRow = QueryResultRow & {
   disbursement_date: Date | string;
   note: string;
   organization_wallet: string;
+  organization_id?: string | null;
   organization_name: string;
   created_at: Date | string;
   updated_at: Date | string | null;
@@ -219,6 +221,7 @@ function mapRecord(row: RecordRow): AidRecord {
     date: dateOnly(row.disbursement_date),
     note: row.note,
     organization: row.organization_wallet,
+    ...(row.organization_id ? { organizationId: row.organization_id } : {}),
     organizationName: row.organization_name,
     createdAt: timestamp(row.created_at)!,
     status: row.status,
@@ -261,7 +264,7 @@ function mapRecord(row: RecordRow): AidRecord {
 const recordSelect = `
   SELECT r.id, r.recipient_name, r.recipient_wallet, r.purpose, r.amount_stroops::text,
          r.asset_code, r.asset_issuer, r.network, r.tx_hash, r.disbursement_date, r.note,
-         r.organization_wallet, o.display_name AS organization_name, r.created_at, r.updated_at,
+         r.organization_wallet, r.organization_id, o.display_name AS organization_name, r.created_at, r.updated_at,
          r.status, r.created_by, r.recipient_consent, r.void_reason, r.voided_at, r.version,
          v.status AS verification_status, v.checked_at AS verification_checked_at,
          v.differences_json AS verification_differences, v.reason AS verification_reason,
@@ -291,6 +294,7 @@ function publicRecord(record: AidRecord, consent: boolean): AidRecord {
   if (consent) return record;
   return {
     ...record,
+    organizationId: undefined,
     recipient:
       'Beneficiary-' +
       createHmac('sha256', pseudonymSecret)
@@ -984,6 +988,16 @@ async function cachedVerification(id: string): Promise<boolean> {
   return result.rowCount === 1;
 }
 
+function hasOrganizationRecordAccess(
+  session: { role: Role; activeOrganization: string | null },
+  organizationWallet: string,
+): boolean {
+  return (
+    session.role === 'admin' ||
+    (Boolean(session.activeOrganization) && session.activeOrganization === organizationWallet)
+  );
+}
+
 async function transparencyHandler(request: Request, response: Response): Promise<void> {
   const current = await getSession(request);
   const page = readPage(request, response);
@@ -1032,9 +1046,7 @@ async function transparencyHandler(request: Request, response: Response): Promis
   const records = result.rows.map((row) => {
     const record = mapRecord(row);
     const mayViewPrivateData =
-      current &&
-      (current.session.role === 'admin' ||
-        current.session.activeOrganization === record.organization);
+      current && hasOrganizationRecordAccess(current.session, record.organization);
     return mayViewPrivateData ? record : publicRecord(record, row.recipient_consent);
   });
   const summary = {
@@ -1078,8 +1090,7 @@ router.get('/api/records/:id', noStore, publicReadIpRateLimit, (request, respons
     const current = await getSession(request);
     const mayViewPrivateData =
       current &&
-      (current.session.role === 'admin' ||
-        current.session.activeOrganization === result.record.organization ||
+      (hasOrganizationRecordAccess(current.session, result.record.organization) ||
         (current.session.role === 'beneficiary' &&
           current.session.address === result.record.recipientAddress));
     response.json({
@@ -1260,10 +1271,7 @@ router.put('/api/records/:id', noStore, async (request, response) => {
     error(response, 404, 'Record not found.');
     return;
   }
-  if (
-    current.session.role !== 'admin' &&
-    existing.record.organization !== current.session.activeOrganization
-  ) {
+  if (!hasOrganizationRecordAccess(current.session, existing.record.organization)) {
     error(response, 403, 'Organizations can edit only their own records.');
     return;
   }
@@ -1385,10 +1393,7 @@ router.post('/api/records/:id/void', noStore, async (request, response) => {
     error(response, 404, 'Record not found.');
     return;
   }
-  if (
-    current.session.role !== 'admin' &&
-    existing.record.organization !== current.session.activeOrganization
-  ) {
+  if (!hasOrganizationRecordAccess(current.session, existing.record.organization)) {
     error(response, 403, 'Organizations can void only their own records.');
     return;
   }
