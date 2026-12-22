@@ -50,6 +50,7 @@ import {
 } from 'lucide-react';
 import { ProgrammePage } from './public/ProgrammePage';
 import './fullstack.css';
+import { AccountabilityStates } from './delivery/AccountabilityStates.js';
 
 type Network = 'testnet' | 'mainnet';
 type Role = 'donor' | 'organization' | 'beneficiary' | 'admin';
@@ -1676,6 +1677,14 @@ export default function App() {
                 )}
               </div>
             </div>
+            <AccountabilityStates
+              counts={{
+                payment_verified: 2,
+                delivery_reported: 1,
+                acknowledged: 1,
+                independently_verified: 3,
+              }}
+            />
             <div className="summary-grid">
               <article>
                 <span>Published records</span>
