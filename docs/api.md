@@ -59,3 +59,18 @@ When a per-IP rate limit is exceeded, the API responds with HTTP `429`, a `Retry
 Funding commitments have no endpoint. The stage amounts and append-only history described in [funding lifecycle and budget controls](funding-lifecycle.md) are not stored in the database and are not returned by any route.
 
 See the route handlers in `server/auth.ts`, `server/records.ts` and `server/auditor-assignments.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts` and `tests/auditor-assignments-api.test.ts`.
+
+## Delivery accountability states (UI)
+
+The frontend renders four separate accountability labels so users can distinguish what is verified from what is only reported or acknowledged:
+
+| Label                  | Meaning                                               |
+| ---------------------- | ----------------------------------------------------- |
+| Payment verified       | The payment matched a successful Stellar transaction. |
+| Delivery reported      | Delivery of aid to the beneficiary was reported.      |
+| Acknowledged           | The beneficiary acknowledged receipt.                 |
+| Independently verified | An independent reviewer verified the delivery.        |
+
+The component lives in `src/delivery/AccountabilityStates.tsx` with styles in `src/delivery/accountability.css`, and is rendered on the public-ledger panel in `src/App.tsx`.
+
+Each state carries its own count; counts are never added together. Every state has a distinct text label and symbol, so the UI works without relying on colour. States are rendered as focusable buttons with distinct `aria-label` values for keyboard access. Beneficiary personal data stays off-chain, evidence stays private, and a hash proves integrity only — it does not establish truth.
