@@ -43,7 +43,7 @@
     "react-dom": "^19.0.0"
   },
   "optionalDependencies": {
-    "@rollup/rollup-linux-x64-gnu": "^4.68.0"
+    "@rollup/rollup-linux-x64-gnu": "^5.0.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
