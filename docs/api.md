@@ -37,7 +37,7 @@ All API responses are configured with `Cache-Control: no-store`. Error responses
 | `POST /api/auditor-assignments/:assignmentId/decline`              | Assigned reviewer, CSRF                       | Decline a requested assignment.                                                                      |
 | `POST /api/auditor-assignments/:assignmentId/revoke`               | Assigned reviewer, owner or admin, CSRF       | End a requested or active assignment; a reason is required.                                          |
 
-Organization membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
+Organization membership, role scopes, selection, and tenant isolation are documented in [Organizations and access](organizations-and-access.md). Membership is separate from the wallet-wide role: admins grant each wallet's membership, and a member can select only organizations to which it belongs. Active selection is stored per session. A legacy `organization` role automatically retains access to its own organization; admins may select any organization. Membership and selection changes are audited. Public record privacy projections are unchanged.
 
 Independent reviewer assignments are scoped to one programme. The organization's own wallet (the owner) requests an assignment with `{ reviewerWallet, note? }`; the reviewer must not be the organization or one of its members. The reviewer accepts or declines, so the organization never approves its own request, and only an `active` assignment opens `GET /api/programmes/:programmeId/review` to that reviewer, for that programme only. The reviewer, the owner or an admin can revoke with `{ reason }`. `accept`, `decline` and `revoke` accept an optional `expectedVersion`; a stale value returns `409` and changes nothing. A reviewer can hold one `requested` or `active` assignment per programme at a time, and `declined` and `revoked` are final. Each change appends a numbered version to the assignment's `history` and an `auditor_assignment_*` audit event with the actor and time, in one transaction; earlier versions are never rewritten. Missing and out-of-scope programmes and assignments both return `404`. List routes return at most 100 assignments, newest first. An assignment records oversight only and makes no finding about the organization.
 
@@ -59,3 +59,18 @@ When a per-IP rate limit is exceeded, the API responds with HTTP `429`, a `Retry
 Funding commitments have no endpoint. The stage amounts and append-only history described in [funding lifecycle and budget controls](funding-lifecycle.md) are not stored in the database and are not returned by any route.
 
 See the route handlers in `server/auth.ts`, `server/records.ts` and `server/auditor-assignments.ts` for exact schemas and response fields. Contract-level integration tests are in `tests/backend.test.ts` and `tests/auditor-assignments-api.test.ts`.
+
+## Delivery accountability states (UI)
+
+The frontend renders four separate accountability labels so users can distinguish what is verified from what is only reported or acknowledged:
+
+| Label                  | Meaning                                               |
+| ---------------------- | ----------------------------------------------------- |
+| Payment verified       | The payment matched a successful Stellar transaction. |
+| Delivery reported      | Delivery of aid to the beneficiary was reported.      |
+| Acknowledged           | The beneficiary acknowledged receipt.                 |
+| Independently verified | An independent reviewer verified the delivery.        |
+
+The component lives in `src/delivery/AccountabilityStates.tsx` with styles in `src/delivery/accountability.css`, and is rendered on the public-ledger panel in `src/App.tsx`.
+
+Each state carries its own count; counts are never added together. Every state has a distinct text label and symbol, so the UI works without relying on colour. States are rendered as focusable buttons with distinct `aria-label` values for keyboard access. Beneficiary personal data stays off-chain, evidence stays private, and a hash proves integrity only — it does not establish truth.

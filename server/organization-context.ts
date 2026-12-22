@@ -198,3 +198,31 @@ export async function resolveOrganizationContext(
     displayName: matched.displayName,
   };
 }
+
+/**
+ * Returns true when `walletAddress` is a DB-confirmed member of `organizationWallet`.
+ *
+ * Used by disbursements.ts to gate batch creation and record attachment.
+ * Always returns false (not throws) for invalid addresses.
+ */
+export async function isMemberOf(
+  walletAddress: string,
+  organizationWallet: string,
+  db: Pool,
+): Promise<boolean> {
+  if (!isValidWalletAddress(walletAddress) || !isValidWalletAddress(organizationWallet)) {
+    return false;
+  }
+  const result = await db.query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM organizations o
+       JOIN wallet_roles wr ON wr.wallet_address = o.wallet_address
+       WHERE wr.role = 'organization'
+         AND wr.wallet_address = $1
+         AND o.wallet_address = $2
+     ) AS exists`,
+    [walletAddress, organizationWallet],
+  );
+  return result.rows[0]?.exists === true;
+}
