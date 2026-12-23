@@ -143,6 +143,6 @@ These are never part of any public response:
 
 ## Notes for consumers
 
-- Treat `verification.status` as the result of a payment check, not as proof of delivery or of who controls a wallet.
+- Treat `verification.status` as the result of a payment check, not as proof of delivery or of who controls a wallet. No status is a delivery result; see [delivery reporting and acknowledgement](delivery-and-acknowledgement.md).
 - A `voided` record stays in the list with status `voided`. Voiding does not delete it.
 - Do not try to rebuild a hidden field, for example by comparing the `Beneficiary-` labels with outside data.
