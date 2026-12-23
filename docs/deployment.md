@@ -59,6 +59,23 @@ Provision distinct PostgreSQL login roles before the first migration: `aidtrace_
 
 Run `npm run db:migrate` as a deployment step before starting the API, using only the isolated development/test branch during development. Migration `005_audit_events_append_only` transfers `audit_events` ownership to the migration identity, removes public/runtime privileges, and grants the runtime role only `SELECT` and `INSERT`. For emergency audit maintenance, use the controlled `aidtrace_migration` owner credential through an approved operator session; never grant that credential to the application. This owner-level path can change or remove audit rows and does not protect against a database superuser. Set `ADMIN_WALLET` to a public G-address and run `npm run db:seed-admin` for first-time bootstrap; do not expose this command as a public route.
 
+### Startup migration check
+
+Before opening its HTTP listener, `server/index.ts` compares the versions in `schema_migrations` with the required list in `server/startup.ts`. If any are missing, or the table does not exist, the process logs `Startup aborted: Required database migrations are not applied: <names>...` and exits with status 1 without serving a request. The API never applies migrations itself.
+
+To recover, run `npm run db:migrate` with `DATABASE_URL_UNPOOLED` (the migration login), then restart the API. Do not add a second memo migration: `003_verification_memo` already adds both `memo` and `memo_type`, plus their check constraints. Verify the result with the migration login:
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '003_verification_memo';
+
+SELECT column_name
+FROM information_schema.columns
+WHERE table_name = 'verification_results' AND column_name IN ('memo', 'memo_type')
+ORDER BY column_name;
+```
+
+The first query must return one row and the second must return both `memo` and `memo_type`. When you add a migration file, also add its version to `REQUIRED_MIGRATIONS`; `tests/startup.test.ts` fails if the two differ.
+
 ### Migration file checksums
 
 Each applied migration is recorded in `schema_migrations` with a SHA-256 checksum of its SQL file. Every run recomputes the checksums and fails before applying anything if a released file changed. Do not edit an applied migration; add a new forward-only migration instead. The failure message names the affected version and checksums only; it never prints file contents or connection credentials.
