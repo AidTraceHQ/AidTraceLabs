@@ -107,6 +107,7 @@ describe('publication and public API privacy documentation', () => {
   });
 
   it('documents planned publication approval scope separately from live main behavior', () => {
+    expect(doc).toMatch(/#289/);
     expect(doc).toMatch(/#291.*#292.*#296/);
     expect(doc).toMatch(/not yet implemented on `main`/i);
     expect(doc).toMatch(/Beneficiary-/);

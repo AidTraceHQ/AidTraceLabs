@@ -884,6 +884,30 @@ async function getRecord(id: string): Promise<{ record: AidRecord; consent: bool
   return row ? { record: mapRecord(row), consent: row.recipient_consent } : null;
 }
 
+const publishedProgrammeRecordCondition = `EXISTS (
+  SELECT 1
+  FROM disbursement_batch_records link
+  JOIN disbursement_batches batch ON batch.id = link.batch_id
+  JOIN programme_publication_events publication
+    ON publication.programme_id = batch.programme_id
+   AND publication.version = (
+     SELECT MAX(latest.version)
+     FROM programme_publication_events latest
+     WHERE latest.programme_id = batch.programme_id
+   )
+   AND publication.state = 'published'
+  WHERE link.aid_record_id = r.id
+)`;
+
+async function isRecordInPublishedProgramme(id: string): Promise<boolean> {
+  const result = await pool.query(
+    `SELECT 1 FROM aid_records r
+     WHERE r.id = $1 AND ${publishedProgrammeRecordCondition}`,
+    [id],
+  );
+  return result.rowCount === 1;
+}
+
 function uniqueViolation(errorValue: unknown): boolean {
   return isObject(errorValue) && errorValue.code === '23505';
 }
@@ -985,8 +1009,18 @@ async function transparencyHandler(request: Request, response: Response): Promis
   const current = await getSession(request);
   const page = readPage(request, response);
   if (!page) return;
-  const conditions = ['TRUE'];
-  const values: unknown[] = [];
+  const visibilityConditions = ['TRUE'];
+  const visibilityValues: unknown[] = [];
+  if (current?.session.role === 'organization' && current.session.activeOrganization) {
+    visibilityConditions.push(
+      `(r.organization_wallet = $1 OR ${publishedProgrammeRecordCondition})`,
+    );
+    visibilityValues.push(current.session.activeOrganization);
+  } else if (current?.session.role !== 'admin') {
+    visibilityConditions.push(publishedProgrammeRecordCondition);
+  }
+  const conditions = [...visibilityConditions];
+  const values = [...visibilityValues];
   if (!applyRecordFilters(request, response, conditions, values)) return;
   const summaryResult = await pool.query<{
     status: RecordStatus;
@@ -1020,11 +1054,18 @@ async function transparencyHandler(request: Request, response: Response): Promis
   );
   const facets = await pool.query<{ organizations: string[]; assets: string[] }>(
     `SELECT ARRAY(
-       SELECT DISTINCT organization_wallet FROM aid_records ORDER BY organization_wallet
+       SELECT DISTINCT r.organization_wallet
+       FROM aid_records r
+       WHERE ${visibilityConditions.join(' AND ')}
+       ORDER BY r.organization_wallet
      ) AS organizations,
      ARRAY(
-       SELECT DISTINCT asset_code FROM aid_records ORDER BY asset_code
+       SELECT DISTINCT r.asset_code
+       FROM aid_records r
+       WHERE ${visibilityConditions.join(' AND ')}
+       ORDER BY r.asset_code
      ) AS assets`,
+    visibilityValues,
   );
   const records = result.rows.map((row) => {
     const record = mapRecord(row);
@@ -1076,6 +1117,10 @@ router.get('/api/records/:id', noStore, publicReadIpRateLimit, (request, respons
       (hasOrganizationRecordAccess(current.session, result.record.organization) ||
         (current.session.role === 'beneficiary' &&
           current.session.address === result.record.recipientAddress));
+    if (!mayViewPrivateData && !(await isRecordInPublishedProgramme(result.record.id))) {
+      error(response, 404, 'Record not found.');
+      return;
+    }
     response.json({
       record: mayViewPrivateData ? result.record : publicRecord(result.record, result.consent),
     });
