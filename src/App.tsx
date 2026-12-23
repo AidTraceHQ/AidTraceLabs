@@ -281,6 +281,33 @@ function useDialogFocus(
   }, [open, dialogRef, onClose, returnTo]);
 }
 
+export function ActivityStats({
+  address,
+  network,
+  balance,
+}: {
+  address: string;
+  network: Network;
+  balance: string;
+}) {
+  return (
+    <dl className="activity-stats">
+      <div>
+        <dt>Wallet</dt>
+        <dd>{short(address)}</dd>
+      </div>
+      <div>
+        <dt>Network</dt>
+        <dd>{network}</dd>
+      </div>
+      <div>
+        <dt>XLM balance</dt>
+        <dd>{balance} XLM</dd>
+      </div>
+    </dl>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [network, setNetwork] = useState<Network>(readNetworkPreference);
@@ -1925,17 +1952,7 @@ export default function App() {
                 {streamStatusLabel(activityStream)}
               </div>
             </div>
-            <div className="activity-stats">
-              <span>
-                Wallet <b>{short(session.address)}</b>
-              </span>
-              <span>
-                Network <b>{network}</b>
-              </span>
-              <span>
-                XLM balance <b>{balance} XLM</b>
-              </span>
-            </div>
+            <ActivityStats address={session.address} network={network} balance={balance} />
             <div className="toolbar">
               <label className="search">
                 <Search size={15} />

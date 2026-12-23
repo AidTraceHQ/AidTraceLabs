@@ -141,6 +141,29 @@
 .admin-panel .section-head {
   padding-bottom: 15px;
 }
+.activity-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0 22px 18px;
+}
+.activity-stats > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.activity-stats dt {
+  font-size: 12px;
+}
+.activity-stats dd {
+  margin: 5px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
 .connected {
   display: inline-flex;
   align-items: center;
