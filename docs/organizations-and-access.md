@@ -37,11 +37,13 @@ wallet without a row defaults to `donor`. The role scopes route families, not or
 
 ## Membership
 
-`organization_memberships` stores `(organization_wallet, member_wallet)` plus `granted_by` and
-`created_at`. The composite primary key prevents duplicate grants, and the
-`organization_memberships_member_idx(member_wallet, organization_wallet)` index supports listing a
-wallet's authorized workspaces. Membership rows are created only by an admin through
-`POST /api/admin/organization-memberships` and removed only through the matching `DELETE` route.
+`organization_memberships` stores `(organization_wallet, member_wallet)` plus `granted_by`,
+`created_at`, and a constrained per-membership role (`owner`, `manager`, `recorder`, or `auditor`).
+Existing grants receive `manager` when migration 011 adds the role column. The composite primary
+key prevents duplicate grants, and `organization_memberships_member_idx(member_wallet,
+organization_wallet)` supports listing a wallet's authorized workspaces. Membership rows are
+created only by an admin through `POST /api/admin/organization-memberships` and removed only through
+the matching `DELETE` route.
 Granting requires the admin role, an allowed origin, and the session CSRF token.
 
 Granting is idempotent: re-granting an existing membership performs no write, returns
@@ -108,11 +110,10 @@ scope decisions. It names four per-organization roles and the capabilities each 
 Only `owner` holds `member:manage`. Unknown roles and missing memberships receive no capabilities,
 and a membership in one organization grants nothing in another.
 
-This table is shared vocabulary, unit-tested in `tests/organization-policy.test.ts`. It is not
-persisted today: `organization_memberships` rows carry no per-member role column, so per-member
-scopes are not enforced by the HTTP routes. Route enforcement is the wallet-wide role plus membership
-plus the session's active organization described above. No endpoint accepts or returns an
-organization role, and this page claims none.
+This table is shared vocabulary, unit-tested in `tests/organization-policy.test.ts`. Membership
+roles are persisted and constrained by the database, but the HTTP routes currently authorize by
+membership existence rather than applying these capability differences. Route enforcement remains
+the wallet-wide role plus membership plus the session's active organization described above.
 
 `server/organization-context.ts` resolves a wallet's memberships the same fail-closed way: a wallet
 with no membership fails with `403`, a malformed or ambiguous organization identifier fails with
