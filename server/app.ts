@@ -2,6 +2,7 @@ import { integerEnvironmentVariable } from './environment.js';
 import express, { type ErrorRequestHandler } from 'express';
 import { auditorAssignmentRouter } from './auditor-assignments.js';
 import { authRouter } from './auth.js';
+import { communityReportRouter } from './community-reports.js';
 import { cors, requestContext } from './http-security.js';
 import { apiIpRateLimit, authIpRateLimit, publicReadIpRateLimit } from './rate-limits.js';
 import { recordsRouter } from './records.js';
@@ -21,6 +22,7 @@ app.use(express.json({ limit: '32kb', strict: true }));
 app.use(authRouter);
 app.use(recordsRouter);
 app.use(auditorAssignmentRouter);
+app.use(communityReportRouter);
 
 app.get('/api/_healthcheck', publicReadIpRateLimit, (_request, response) => {
   response.set('Cache-Control', 'no-store').json({ ok: true, service: 'aidtrace-wallet-api' });
